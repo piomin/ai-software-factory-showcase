@@ -2,6 +2,9 @@ package com.example.tickets.event;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -12,6 +15,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class EventControllerTest {
 
@@ -125,5 +132,71 @@ class EventControllerTest {
                 .hasMessage("Event not found for id: 999");
 
         verify(repository, Mockito.never()).increaseAvailableTickets(Mockito.anyLong(), Mockito.anyInt());
+    }
+
+    @Test
+    void reserveTickets_validRequest_returns201WithReservationSummary() throws Exception {
+        Event eventBefore = new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 5000);
+        Event eventAfter = new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 4998);
+
+        when(repository.findById(1L)).thenReturn(Optional.of(eventBefore)).thenReturn(Optional.of(eventAfter));
+        when(repository.decreaseAvailableTickets(1L, 2)).thenReturn(1);
+
+        mockMvc().perform(post("/api/events/1/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "tickets": 2
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.ticketsReserved").value(2))
+                .andExpect(jsonPath("$.availableTickets").value(4998));
+
+        verify(repository).decreaseAvailableTickets(1L, 2);
+    }
+
+    @Test
+    void reserveTickets_zeroTickets_returns400AndLeavesAvailabilityUntouched() throws Exception {
+        assertRejectedReservation("""
+                {
+                    "tickets": 0
+                }
+                """);
+    }
+
+    @Test
+    void reserveTickets_negativeTickets_returns400AndLeavesAvailabilityUntouched() throws Exception {
+        assertRejectedReservation("""
+                {
+                    "tickets": -3
+                }
+                """);
+    }
+
+    @Test
+    void reserveTickets_missingTickets_returns400AndLeavesAvailabilityUntouched() throws Exception {
+        assertRejectedReservation("""
+                {
+                }
+                """);
+    }
+
+    private void assertRejectedReservation(String requestBody) throws Exception {
+        mockMvc().perform(post("/api/events/1/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Bad Request"));
+
+        Mockito.verify(repository, Mockito.never()).decreaseAvailableTickets(Mockito.anyLong(), Mockito.anyInt());
+    }
+
+    private MockMvc mockMvc() {
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new EventExceptionHandler())
+                .build();
     }
 }

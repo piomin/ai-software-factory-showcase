@@ -32,7 +32,7 @@ class EventController {
     }
 
     @PostMapping("/{id}/reservations")
-    ResponseEntity<EventReservationResponse> reserveTickets(@PathVariable long id, @RequestBody EventReservationRequest request) {
+    ResponseEntity<EventReservationResponse> reserveTickets(@PathVariable long id, @Valid @RequestBody EventReservationRequest request) {
         Event event = eventRepository.findById(id)
                 .orElseThrow(() -> new EventNotFoundException(id));
         int updated = eventRepository.decreaseAvailableTickets(id, request.tickets());
