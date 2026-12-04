@@ -18,14 +18,16 @@ class EventController {
     }
 
     @GetMapping
-    List<Event> listEvents() {
-        return eventRepository.findAll();
+    List<EventResponse> listEvents() {
+        return eventRepository.findAll().stream()
+                .map(EventResponse::from)
+                .toList();
     }
 
     @GetMapping("/{id}")
-    ResponseEntity<Event> getEvent(@PathVariable long id) {
+    ResponseEntity<EventResponse> getEvent(@PathVariable long id) {
         return eventRepository.findById(id)
-                .map(ResponseEntity::ok)
+                .map(event -> ResponseEntity.ok(EventResponse.from(event)))
                 .orElseThrow(() -> new EventNotFoundException(id));
     }
 

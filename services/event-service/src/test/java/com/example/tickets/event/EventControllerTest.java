@@ -26,13 +26,13 @@ class EventControllerTest {
                 new Event(3L, "Classical Symphony", "Concert Hall", LocalDate.of(2025, 8, 10), 800, new BigDecimal("75.50"))
         ));
 
-        List<Event> events = controller.listEvents();
+        List<EventResponse> events = controller.listEvents();
 
         assertThat(events).hasSize(3);
-        assertThat(events.get(0).getId()).isEqualTo(1L);
-        assertThat(events.get(0).getName()).isEqualTo("Rock Fest 2025");
-        assertThat(events).allSatisfy(event -> assertThat(event.getPrice()).isNotNull());
-        assertThat(events.stream().map(Event::getPrice).toList())
+        assertThat(events.get(0).id()).isEqualTo(1L);
+        assertThat(events.get(0).name()).isEqualTo("Rock Fest 2025");
+        assertThat(events).allSatisfy(event -> assertThat(event.price()).isNotNull());
+        assertThat(events.stream().map(EventResponse::price).toList())
                 .containsExactly(new BigDecimal("50.00"), new BigDecimal("120.00"), new BigDecimal("75.50"));
     }
 
@@ -55,7 +55,12 @@ class EventControllerTest {
 
         assertThat(result.getStatusCode().value()).isEqualTo(200);
         assertThat(result.getBody()).isNotNull();
-        assertThat(result.getBody().getPrice()).isEqualByComparingTo("129.99");
+        assertThat(result.getBody().id()).isEqualTo(1L);
+        assertThat(result.getBody().name()).isEqualTo("Rock Fest 2025");
+        assertThat(result.getBody().venue()).isEqualTo("Main Stadium");
+        assertThat(result.getBody().date()).isEqualTo(LocalDate.of(2025, 6, 15));
+        assertThat(result.getBody().availableTickets()).isEqualTo(5000);
+        assertThat(result.getBody().price()).isEqualByComparingTo("129.99");
         assertThat(result.getBody().toString()).contains("price=129.99");
     }
 
