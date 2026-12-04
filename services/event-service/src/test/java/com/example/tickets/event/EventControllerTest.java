@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,9 +70,8 @@ class EventControllerTest {
         Event eventBefore = new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 5000);
         Event eventAfter = new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 4998);
         
-        when(repository.findById(1L)).thenReturn(Optional.of(eventBefore));
+        when(repository.findById(1L)).thenReturn(Optional.of(eventBefore), Optional.of(eventAfter));
         when(repository.decreaseAvailableTickets(1L, 2)).thenReturn(1);
-        when(repository.findById(1L)).thenReturn(Optional.of(eventAfter));
 
         var result = controller.reserveTickets(1L, new EventReservationRequest(2));
 
@@ -96,11 +96,11 @@ class EventControllerTest {
         when(repository.findById(1L)).thenReturn(Optional.of(event));
         when(repository.decreaseAvailableTickets(1L, 10)).thenReturn(0);
 
-        try {
-            controller.reserveTickets(1L, new EventReservationRequest(10));
-        } catch (NotEnoughTicketsException ex) {
-            assertThat(ex.getStatusCode().value()).isEqualTo(409);
-        }
+        assertThatExceptionOfType(NotEnoughTicketsException.class)
+                .isThrownBy(() -> controller.reserveTickets(1L, new EventReservationRequest(10)))
+                .satisfies(ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
+
+        verify(repository).decreaseAvailableTickets(1L, 10);
     }
 
     @Test
