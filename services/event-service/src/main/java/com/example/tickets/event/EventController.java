@@ -39,9 +39,10 @@ class EventController {
         if (updated == 0) {
             throw new NotEnoughTicketsException(request.tickets(), event.getAvailableTickets());
         }
-        event = eventRepository.findById(id).orElseThrow(() -> new EventNotFoundException(id));
+        Event updatedEvent = eventRepository.findById(id)
+                .orElseThrow(() -> new EventNotFoundException(id));
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new EventReservationResponse(request.tickets(), event.getAvailableTickets()));
+                .body(new EventReservationResponse(request.tickets(), updatedEvent.getAvailableTickets()));
     }
 
     @PostMapping("/{id}/ticket-release")
@@ -50,11 +51,5 @@ class EventController {
                 .orElseThrow(() -> new EventNotFoundException(id));
         eventRepository.increaseAvailableTickets(id, request.tickets());
         return ResponseEntity.noContent().build();
-    }
-
-    private int getAvailableTickets(long id) {
-        return eventRepository.findById(id)
-                .map(Event::getAvailableTickets)
-                .orElse(0);
     }
 }
