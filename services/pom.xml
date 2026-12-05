@@ -17,6 +17,7 @@
     <modules>
         <module>event-service</module>
         <module>booking-service</module>
+        <module>account-service</module>
     </modules>
 
     <dependencies>
