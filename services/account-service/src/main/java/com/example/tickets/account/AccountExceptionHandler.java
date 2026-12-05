@@ -11,8 +11,9 @@ import java.util.List;
 
 /**
  * RFC 9457 responses for the account endpoints, mirroring {@code BookingExceptionHandler}. Rejected
- * values are reported as field + rule only: the registration payload carries the raw password, so
- * echoing values (BookingExceptionHandler style) would leak it into the response (N1).
+ * values are reported as field + rule only: both payloads carry a raw password, so echoing values
+ * (BookingExceptionHandler style) would leak it into the response (N1). A failed login answers with
+ * the same generic detail whether the e-mail is unknown or the password is wrong.
  */
 @RestControllerAdvice
 class AccountExceptionHandler {
@@ -25,11 +26,19 @@ class AccountExceptionHandler {
         return problemDetail;
     }
 
+    @ExceptionHandler(InvalidCredentialsException.class)
+    ProblemDetail handleInvalidCredentials(InvalidCredentialsException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED.value());
+        problemDetail.setTitle("Invalid Credentials");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());
         problemDetail.setTitle("Validation Error");
-        problemDetail.setDetail("Invalid registration request");
+        problemDetail.setDetail("Invalid request");
 
         List<FieldViolation> fieldErrors = new ArrayList<>();
         ex.getBindingResult().getFieldErrors().forEach(error ->

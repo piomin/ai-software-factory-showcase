@@ -47,6 +47,15 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsLoginEndpointWithItsRequestAndResponseTypes() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/auth/login");
+        assertThat(body).contains("LoginRequest");
+        assertThat(body).contains("LoginResponse");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         assertThat(apiDocs()).doesNotContain("/api/unknown");
     }
