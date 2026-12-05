@@ -60,6 +60,20 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsProfileEndpointsWithTheirDtos() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/accounts/me");
+        assertThat(body).contains("/api/accounts/me/password");
+        assertThat(body).contains("ProfileResponse");
+        assertThat(body).contains("UpdateDisplayNameRequest");
+        assertThat(body).contains("ChangePasswordRequest");
+        // The gateway forwards the authenticated identity in this header; the contract must say so.
+        assertThat(body).contains("X-Customer-Id");
+        assertThat(body).contains("displayName");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         assertThat(apiDocs()).doesNotContain("/api/unknown");
     }

@@ -8,7 +8,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Registers customers (req 1.1-1.4) and authenticates them for login (req 2.1-2.3, issue #113).
+ * Registers customers (req 1.1-1.4), authenticates them for login (req 2.1-2.3, issue #113) and
+ * serves the authenticated profile endpoints (issue #117).
  * A known e-mail is rejected before inserting, and the unique index on customers.email is the
  * backstop for a concurrent duplicate. Only the BCrypt hash of the password is persisted; the raw
  * password is never logged (N1).
@@ -62,5 +63,40 @@ class AccountService {
 
         log.info("Logged in account id={} email={}", customer.getId(), customer.getEmail());
         return customer;
+    }
+
+    /** Profile of the authenticated customer (issue #117); the id comes from the gateway header. */
+    @Transactional(readOnly = true)
+    Customer profile(Long customerId) {
+        return requireCustomer(customerId);
+    }
+
+    /** Changes the display name only (issue #117); e-mail and password hash stay untouched. */
+    @Transactional
+    Customer updateDisplayName(Long customerId, String displayName) {
+        Customer customer = requireCustomer(customerId);
+        customer.setDisplayName(displayName);
+        log.info("Updated display name of account id={}", customer.getId());
+        return customer;
+    }
+
+    /**
+     * Password change (issue #117): the current password must match the stored hash before a new
+     * hash replaces it; neither password is ever logged (N1).
+     */
+    @Transactional
+    void changePassword(Long customerId, String currentPassword, String newPassword) {
+        Customer customer = requireCustomer(customerId);
+        if (!passwordEncoder.matches(currentPassword, customer.getPasswordHash())) {
+            log.warn("Password change rejected for account id={}: current password does not match", customerId);
+            throw new WrongPasswordException();
+        }
+
+        customer.setPasswordHash(passwordEncoder.encode(newPassword));
+        log.info("Changed password of account id={}", customer.getId());
+    }
+
+    private Customer requireCustomer(Long customerId) {
+        return customerRepository.findById(customerId).orElseThrow(CustomerNotFoundException::new);
     }
 }

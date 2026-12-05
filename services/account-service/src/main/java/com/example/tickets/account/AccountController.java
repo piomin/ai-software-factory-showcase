@@ -4,8 +4,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/accounts")
 class AccountController {
+
+    static final String CUSTOMER_ID_HEADER = "X-Customer-Id";
 
     private final AccountService accountService;
     private final JwtService jwtService;
@@ -35,6 +41,44 @@ class AccountController {
         Customer customer = accountService.login(request);
         return new TokenResponse(jwtService.issue(customer), jwtService.expiresInSeconds(),
                 customer.getDisplayName());
+    }
+
+    @Operation(summary = "Get own profile", description = "Returns the e-mail and display name of the authenticated customer; the gateway forwards the identity as the X-Customer-Id header.")
+    @GetMapping("/me")
+    ProfileResponse profile(@RequestHeader(value = CUSTOMER_ID_HEADER, required = false) String customerId) {
+        return ProfileResponse.from(accountService.profile(parseCustomerId(customerId)));
+    }
+
+    @Operation(summary = "Change own display name", description = "Updates only the display name of the authenticated customer; the gateway forwards the identity as the X-Customer-Id header.")
+    @PatchMapping("/me")
+    ProfileResponse updateDisplayName(@RequestHeader(value = CUSTOMER_ID_HEADER, required = false) String customerId,
+                                      @Valid @RequestBody UpdateDisplayNameRequest request) {
+        Customer customer = accountService.updateDisplayName(parseCustomerId(customerId), request.displayName());
+        return ProfileResponse.from(customer);
+    }
+
+    @Operation(summary = "Change own password", description = "Verifies the current password against the stored hash before replacing it; returns 204 and never echoes either password. The gateway forwards the identity as the X-Customer-Id header.")
+    @PutMapping("/me/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void changePassword(@RequestHeader(value = CUSTOMER_ID_HEADER, required = false) String customerId,
+                        @Valid @RequestBody ChangePasswordRequest request) {
+        accountService.changePassword(parseCustomerId(customerId), request.currentPassword(), request.newPassword());
+    }
+
+    /**
+     * The gateway authenticates the caller and forwards the numeric account id; a missing or
+     * non-numeric header means the request did not come through an authenticated call, answered
+     * with the same 401 shape as a login failure.
+     */
+    private static Long parseCustomerId(String headerValue) {
+        if (headerValue == null || headerValue.isBlank()) {
+            throw new InvalidCredentialsException();
+        }
+        try {
+            return Long.valueOf(headerValue.trim());
+        } catch (NumberFormatException ex) {
+            throw new InvalidCredentialsException();
+        }
     }
 
     /**
