@@ -19,6 +19,28 @@ spring:
               uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
               predicates:
                 - Path=/api/bookings,/api/bookings/**
+            - id: account-service
+              uri: ${ACCOUNT_SERVICE_URL:http://account-service:8080}
+              predicates:
+                - Path=/api/accounts,/api/accounts/**
+
+# Shared login JWT signing key (issue #118), the same token account-service issues (issue #113).
+# Injected through ACCOUNT_JWT_SECRET and never committed; an empty value fails gateway startup.
+account:
+  jwt:
+    secret: ${ACCOUNT_JWT_SECRET:}
+
+gateway:
+  auth:
+    # Requests the gateway forwards without a token. Each entry is "METHOD /pattern" or a bare
+    # "/pattern" (any method); patterns use Spring's PathPattern syntax. Everything else requires
+    # a valid, unexpired bearer token.
+    public-paths:
+      - "GET /api/events"
+      - "GET /api/events/**"
+      - "POST /api/accounts/register"
+      - "POST /api/accounts/login"
+      - "/actuator/**"
 
 management:
   endpoints:
