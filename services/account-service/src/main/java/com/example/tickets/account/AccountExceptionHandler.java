@@ -1,7 +1,10 @@
 package com.example.tickets.account;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -49,6 +52,23 @@ class AccountExceptionHandler {
         problemDetail.setTitle("Invalid credentials");
         problemDetail.setDetail(ex.getMessage());
         return problemDetail;
+    }
+
+    /**
+     * Locked account (issue #116): the body is byte-identical to {@link #handleInvalidCredentials}
+     * so a lockout cannot be distinguished from a wrong password, only the {@code Retry-After}
+     * header (whole remaining seconds, at least 1) is added.
+     */
+    @ExceptionHandler(AccountLockedException.class)
+    ResponseEntity<ProblemDetail> handleLocked(AccountLockedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED.value());
+        problemDetail.setTitle("Invalid credentials");
+        problemDetail.setDetail(ex.getMessage());
+        long retryAfterSeconds = Math.max(1, ex.getRetryAfterSeconds());
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfterSeconds))
+                .body(problemDetail);
     }
 
     record FieldViolation(String field, String message) {}
