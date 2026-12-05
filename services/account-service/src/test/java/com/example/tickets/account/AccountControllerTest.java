@@ -4,6 +4,7 @@ import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.jayway.jsonpath.JsonPath;
+import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,9 @@ class AccountControllerTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private JwtService jwtService;
+
     private MockMvc mockMvc;
 
     private ListAppender<ILoggingEvent> logAppender;
@@ -72,6 +76,12 @@ class AccountControllerTest {
         return """
                 {"email": "%s", "displayName": "%s", "password": "%s"}
                 """.formatted(email, displayName, password);
+    }
+
+    private static String loginJson(String email, String password) {
+        return """
+                {"email": "%s", "password": "%s"}
+                """.formatted(email, password);
     }
 
     private static String bodyOf(MvcResult result) {
@@ -215,5 +225,94 @@ class AccountControllerTest {
                 .doesNotContain("anotherSecretPw1")
                 .doesNotContain("sh0rtPw")
                 .doesNotContain(storedHash);
+    }
+
+    @Test
+    void login_correctCredentials_returns200WithSignedTokenCarryingClaims() throws Exception {
+        Customer customer = customerRepository.save(
+                new Customer("ada-login@example.com", "Ada Lovelace", passwordEncoder.encode(PASSWORD)));
+
+        MvcResult result = mockMvc.perform(post("/api/accounts/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("ada-login@example.com", PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.expiresInSeconds").value(3600))
+                .andExpect(jsonPath("$.displayName").value("Ada Lovelace"))
+                .andReturn();
+
+        String body = bodyOf(result);
+        assertThat(body).doesNotContain(PASSWORD)
+                .doesNotContain(customer.getPasswordHash())
+                .doesNotContain("password");
+
+        Claims claims = jwtService.verify(JsonPath.read(body, "$.token"));
+        assertThat(claims.getSubject()).isEqualTo(String.valueOf(customer.getId()));
+        assertThat(claims.get("email", String.class)).isEqualTo("ada-login@example.com");
+        assertThat(claims.get("displayName", String.class)).isEqualTo("Ada Lovelace");
+        assertThat(claims.getIssuedAt()).isNotNull();
+        assertThat(claims.getExpiration().getTime() - claims.getIssuedAt().getTime()).isEqualTo(3_600_000L);
+    }
+
+    @Test
+    void login_unknownEmailAndWrongPassword_returnByteIdentical401AndLeakNothing() throws Exception {
+        Customer customer = customerRepository.save(
+                new Customer("known@example.com", "Known", passwordEncoder.encode(PASSWORD)));
+
+        MvcResult unknownEmail = mockMvc.perform(post("/api/accounts/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("nobody@example.com", PASSWORD)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("Invalid credentials"))
+                .andExpect(jsonPath("$.detail").value("E-mail address or password is incorrect"))
+                .andReturn();
+
+        MvcResult wrongPassword = mockMvc.perform(post("/api/accounts/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("known@example.com", "wrongButLongEnough1")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("Invalid credentials"))
+                .andExpect(jsonPath("$.detail").value("E-mail address or password is incorrect"))
+                .andReturn();
+
+        assertThat(bodyOf(unknownEmail)).isEqualTo(bodyOf(wrongPassword));
+        assertThat(bodyOf(unknownEmail) + bodyOf(wrongPassword)).doesNotContain(PASSWORD)
+                .doesNotContain("wrongButLongEnough1")
+                .doesNotContain(customer.getPasswordHash());
+
+        String logged = logAppender.list.stream()
+                .map(event -> event.getFormattedMessage())
+                .reduce("", (left, right) -> left + "\n" + right);
+        assertThat(logged).doesNotContain(PASSWORD).doesNotContain("wrongButLongEnough1")
+                .doesNotContain(customer.getPasswordHash());
+    }
+
+    @Test
+    void login_malformedRequest_returns400ViaSharedValidationHandler() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/accounts/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("not-an-email", "   ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Validation Error"))
+                .andReturn();
+
+        String body = bodyOf(result);
+        assertThat(violationFields(body)).contains("email", "password");
+        assertThat(body).doesNotContain(PASSWORD);
+    }
+
+    @Test
+    void logout_returns204WithEmptyBody() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/accounts/logout"))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        assertThat(bodyOf(result)).isEmpty();
     }
 }
