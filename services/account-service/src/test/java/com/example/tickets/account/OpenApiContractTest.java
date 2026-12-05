@@ -47,6 +47,19 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsLoginAndLogoutEndpointsWithTheirDtos() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/accounts/login");
+        assertThat(body).contains("/api/accounts/logout");
+        assertThat(body).contains("LoginRequest");
+        assertThat(body).contains("TokenResponse");
+        assertThat(body).contains("expiresInSeconds");
+        // Logout is documented as client-side token disposal (stateless no-op).
+        assertThat(body).contains("client-side");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         assertThat(apiDocs()).doesNotContain("/api/unknown");
     }
