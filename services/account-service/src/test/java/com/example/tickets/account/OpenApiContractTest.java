@@ -60,6 +60,11 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_documentsRetryAfterHeaderOnLoginUnauthorizedResponse() throws Exception {
+        assertThat(apiDocs()).contains("Retry-After");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         assertThat(apiDocs()).doesNotContain("/api/unknown");
     }
