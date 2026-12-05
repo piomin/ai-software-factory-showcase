@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice test of the OpenAPI contract of booking-service. Springdoc is not part of the
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
-@WebMvcTest({BookingController.class, PaymentController.class})
+@WebMvcTest({BookingController.class, PaymentController.class, EventCancellationController.class})
 @Import(OpenApiConfiguration.class)
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
@@ -47,6 +47,9 @@ class OpenApiDocsEndpointTest {
     private PaymentService paymentService;
 
     @MockitoBean
+    private EventCancellationService eventCancellationService;
+
+    @MockitoBean
     private Clock clock;
 
     @Test
@@ -55,11 +58,26 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
+        // The internal cancellation endpoint is an addition, not a breaking change (req 5.2-5.5).
         assertThat(body).contains("\"version\":\"1.0.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
         assertThat(body).contains("/api/bookings/{id}/payments");
+        assertThat(body).contains("/internal/reservations/cancel-event/{eventId}");
+    }
+
+    @Test
+    void apiDocs_documentsInternalCancellationResponse() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("\"EventCancellationSummary\"");
+        assertThat(body).contains("\"eventId\"");
+        assertThat(body).contains("\"cancelledPending\"");
+        assertThat(body).contains("\"refunded\"");
+        assertThat(body).contains("\"skippedExpired\"");
+        assertThat(body).contains("\"alreadyCancelled\"");
+        assertThat(body).contains("\"complete\"");
     }
 
     @Test
