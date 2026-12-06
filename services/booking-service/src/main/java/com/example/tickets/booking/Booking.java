@@ -14,6 +14,15 @@ public class Booking {
 
     private Long eventId;
     private String customerName;
+
+    /**
+     * Owner of the reservation, taken from the {@code X-Customer-Id} header the gateway injects
+     * (req 4.1). Nullable: rows written before issue #135 have no owner and never appear in a
+     * customer's own list (req 4.2).
+     */
+    @Column(name = "customer_id")
+    private Long customerId;
+
     private Integer tickets;
     @Enumerated(EnumType.STRING)
     private Status status;
@@ -70,6 +79,14 @@ public class Booking {
         this.customerName = customerName;
     }
 
+    public Long getCustomerId() {
+        return customerId;
+    }
+
+    public void setCustomerId(Long customerId) {
+        this.customerId = customerId;
+    }
+
     public Integer getTickets() {
         return tickets;
     }
@@ -115,6 +132,7 @@ public class Booking {
         return "Booking{" +
                 "id=" + id +
                 ", eventId=" + eventId +
+                ", customerId=" + customerId +
                 ", customerName='" + customerName + '\'' +
                 ", tickets=" + tickets +
                 ", status=" + status +

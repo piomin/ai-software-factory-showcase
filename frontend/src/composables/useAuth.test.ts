@@ -14,6 +14,7 @@ const booking: Booking = {
   id: 42,
   eventId: 7,
   customerName: 'Ada Lovelace',
+  customerId: 7,
   tickets: 2,
   status: 'CONFIRMED',
   amount: 259.98,

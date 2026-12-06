@@ -2,6 +2,7 @@ package com.example.tickets.booking;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -49,6 +50,19 @@ class BookingExceptionHandler {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
         problemDetail.setTitle("Payment Conflict");
         problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * A request that reached the service without the {@code X-Customer-Id} header the gateway
+     * injects has no verifiable caller - answered 401 like the gateway itself does for anonymous
+     * traffic (issue #135, req 4.1).
+     */
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    ProblemDetail handleMissingRequestHeader(MissingRequestHeaderException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED.value());
+        problemDetail.setTitle("Unauthorized");
+        problemDetail.setDetail("Missing required header: " + ex.getHeaderName());
         return problemDetail;
     }
 

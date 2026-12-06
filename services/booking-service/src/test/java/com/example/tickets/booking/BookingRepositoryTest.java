@@ -98,6 +98,53 @@ class BookingRepositoryTest {
     }
 
     /**
+     * Ownership finder (req 4.2): only the customer's own rows, newest first; rows owned by
+     * another customer and legacy rows with a NULL owner are never returned.
+     */
+    @Test
+    void findByCustomerIdOrderByCreatedAtDesc_returnsOwnersRowsNewestFirstExcludingNullOwner() {
+        bookingRepository.save(ownedBooking(750L, "Mine old", LocalDateTime.of(2026, 1, 1, 9, 0)));
+        bookingRepository.save(ownedBooking(750L, "Mine new", LocalDateTime.of(2026, 1, 3, 9, 0)));
+        bookingRepository.save(ownedBooking(751L, "Theirs", LocalDateTime.of(2026, 1, 2, 9, 0)));
+        jdbcTemplate.update(
+                "INSERT INTO bookings (event_id, customer_name, tickets, status, created_at) "
+                        + "VALUES (?,?,?,?,?)",
+                703L, "Legacy User", 1, "CONFIRMED", "2026-01-04 09:00:00");
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Booking> found = bookingRepository.findByCustomerIdOrderByCreatedAtDesc(750L);
+
+        assertThat(found).extracting(Booking::getCustomerName)
+                .containsExactly("Mine new", "Mine old");
+        assertThat(found).allSatisfy(booking ->
+                assertThat(booking.getCustomerId()).isEqualTo(750L));
+    }
+
+    /**
+     * Negative case: a customer without any booking gets an empty list, not the legacy
+     * owner-less rows.
+     */
+    @Test
+    void findByCustomerIdOrderByCreatedAtDesc_customerWithoutBookings_returnsEmptyList() {
+        jdbcTemplate.update(
+                "INSERT INTO bookings (event_id, customer_name, tickets, status, created_at) "
+                        + "VALUES (?,?,?,?,?)",
+                704L, "Legacy User", 1, "CONFIRMED", "2026-01-01 09:00:00");
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(bookingRepository.findByCustomerIdOrderByCreatedAtDesc(799L)).isEmpty();
+    }
+
+    private Booking ownedBooking(long customerId, String name, LocalDateTime createdAt) {
+        Booking booking = new Booking(null, 705L, name, 1, Booking.Status.CONFIRMED,
+                new BigDecimal("10.00"), createdAt, null);
+        booking.setCustomerId(customerId);
+        return booking;
+    }
+
+    /**
      * The locked query selects exactly the rows of {@code findByEventId}; the lock itself cannot be
      * observed from a single session, so this only pins the selected rows and the other event's
      * exclusion (see BookingService.cancelForEventSweep, which locks one booking at a time).

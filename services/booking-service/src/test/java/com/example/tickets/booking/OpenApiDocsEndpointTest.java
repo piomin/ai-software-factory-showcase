@@ -58,13 +58,27 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
-        // The internal cancellation endpoint is an addition, not a breaking change (req 5.2-5.5).
-        assertThat(body).contains("\"version\":\"1.0.0\"");
+        // 1.1.0: ownership headers on create/list, BookingRequest without customerName (issue #135).
+        assertThat(body).contains("\"version\":\"1.1.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
         assertThat(body).contains("/api/bookings/{id}/payments");
         assertThat(body).contains("/internal/reservations/cancel-event/{eventId}");
+    }
+
+    /**
+     * The contract must document the identity headers the gateway injects and the new response
+     * field, and must no longer ask the client for a customerName in the create request (req 4.1).
+     */
+    @Test
+    void apiDocs_documentsCustomerHeadersAndOwnerlessRequest() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("\"X-Customer-Id\"");
+        assertThat(body).contains("\"X-Customer-Name\"");
+        assertThat(body).contains("\"customerId\"");
+        assertThat(schemaOf(body, "BookingRequest")).doesNotContain("\"customerName\"");
     }
 
     @Test
@@ -93,5 +107,11 @@ class OpenApiDocsEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    /** Raw JSON of one component schema, empty string when the schema is not in the document. */
+    private String schemaOf(String body, String schemaName) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .path("components").path("schemas").path(schemaName).toString();
     }
 }
