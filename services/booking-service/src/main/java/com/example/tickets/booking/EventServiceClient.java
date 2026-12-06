@@ -7,6 +7,7 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
 
 class EventServiceClient {
 
@@ -52,6 +53,37 @@ class EventServiceClient {
                         throw new ServiceUnavailableException("Event service is unavailable");
                     })
                     .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 503) {
+                throw new ServiceUnavailableException("Event service is unavailable");
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Holds the given seats of an event atomically (#131) and returns the hold reference the seats
+     * are kept under. A 409 means at least one seat is not free, a 404 that the event does not
+     * exist; both are reported without the booking being created.
+     */
+    SeatHoldResponse holdSeats(long eventId, List<Long> seatIds) {
+        try {
+            URI uri = URI.create("/api/events/" + eventId + "/seat-hold");
+            return restClient.post()
+                    .uri(uri)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .body(new SeatHoldRequest(seatIds))
+                    .retrieve()
+                    .onStatus(status -> status.value() == 404, (req, res) -> {
+                        throw new EventNotFoundException(eventId);
+                    })
+                    .onStatus(status -> status.value() == 409, (req, res) -> {
+                        throw new NotEnoughTicketsException("Requested seats are no longer available");
+                    })
+                    .onStatus(status -> status.value() == 503, (req, res) -> {
+                        throw new ServiceUnavailableException("Event service is unavailable");
+                    })
+                    .body(SeatHoldResponse.class);
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 503) {
                 throw new ServiceUnavailableException("Event service is unavailable");
