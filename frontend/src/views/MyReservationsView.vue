@@ -4,10 +4,12 @@
  * booking-service returns them (newest first) - never re-sorted here, the server owns the order.
  * Each row links to the details page. Names are resolved through the event API and a row that
  * cannot be resolved falls back to `Event #<id>` so a lookup failure never blanks the list.
+ * Seat-based bookings list their seats (sector, row and number) instead of the ticket count;
+ * bookings created before seat selection keep showing it and never render an empty seat cell.
  */
 import { onMounted, ref } from 'vue'
 
-import { ApiError, fetchMyBookings, type Booking } from '../api/bookings'
+import { ApiError, fetchMyBookings, type Booking, type SeatOnBooking } from '../api/bookings'
 import { fetchEvents } from '../api/events'
 
 /** Shown for 5xx, unparseable bodies and network failures (N3). */
@@ -44,6 +46,14 @@ function eventName(eventId: number): string {
   return eventNames.value[eventId] ?? `Event #${eventId}`
 }
 
+function seatsOf(booking: Booking): SeatOnBooking[] {
+  return booking.seats ?? []
+}
+
+function hasSeats(booking: Booking): boolean {
+  return seatsOf(booking).length > 0
+}
+
 function messageOf(reason: unknown): string {
   if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
     return reason.detail
@@ -72,7 +82,14 @@ function messageOf(reason: unknown): string {
       <tbody>
         <tr v-for="booking in bookings" :key="booking.id" class="booking-row">
           <td class="event-name">{{ eventName(booking.eventId) }}</td>
-          <td class="tickets">{{ booking.tickets }}</td>
+          <td class="tickets">
+            <template v-if="hasSeats(booking)">
+              <span v-for="seat in seatsOf(booking)" :key="seat.seatId" class="booking-seat">
+                {{ seat.sectorName }}, Row {{ seat.row }}, Seat {{ seat.number }}
+              </span>
+            </template>
+            <template v-else>{{ booking.tickets }}</template>
+          </td>
           <td class="status">{{ booking.status }}</td>
           <td>
             <RouterLink class="details-link" :to="`/my-reservations/${booking.id}`">View</RouterLink>
@@ -99,6 +116,15 @@ function messageOf(reason: unknown): string {
   text-align: left;
   padding: 0.5rem;
   border-bottom: 1px solid #ddd;
+}
+
+.booking-seat {
+  display: block;
+  white-space: nowrap;
+}
+
+.booking-seat + .booking-seat {
+  margin-top: 0.15rem;
 }
 
 .error {
