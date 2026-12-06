@@ -7,6 +7,7 @@ import RegisterView from './views/RegisterView.vue'
 import ProfileView from './views/ProfileView.vue'
 import MyReservationsView from './views/MyReservationsView.vue'
 import BookingView from './views/BookingView.vue'
+import BookEventView from './views/BookEvent.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -22,6 +23,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
   { path: '/my-reservations', name: 'my-reservations', component: MyReservationsView, meta: { requiresAuth: true } },
   { path: '/bookings/:id', name: 'booking', component: BookingView, meta: { requiresAuth: true } },
+  { path: '/book/:eventId', name: 'book', component: BookEventView, meta: { requiresAuth: true } },
 ]
 
 export const LOGIN_PATH = '/login'
