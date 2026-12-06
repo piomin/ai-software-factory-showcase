@@ -530,6 +530,100 @@ class EventManagementControllerTest {
     }
 
     @Test
+    void updateEvent_publishedEditsNameVenueCityAndPastDate_returns200() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(0));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Aux Arena\"", "\"Krakow\"",
+                "\"2020-05-20T19:00:00\"", "149.99", "120");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.name").value("Updated Rock Fest"))
+                .andExpect(jsonPath("$.venue").value("Aux Arena"))
+                .andExpect(jsonPath("$.city").value("Krakow"))
+                .andExpect(jsonPath("$.startsAt").value("2020-05-20T19:00:00"))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"))
+                .andExpect(jsonPath("$.capacity").value(120))
+                .andExpect(jsonPath("$.availableTickets").value(120));
+    }
+
+    @Test
+    void updateEvent_publishedCapacityBelowSold_returns400NamingBothNumbers() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(40));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "30");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.capacity").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("30")))
+                .andExpect(jsonPath("$.detail").value(containsString("40 tickets already sold")));
+    }
+
+    @Test
+    void updateEvent_publishedCapacityEqualToSold_returns200WithNoFreeTickets() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(40));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "40");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.capacity").value(40))
+                .andExpect(jsonPath("$.availableTickets").value(0))
+                .andExpect(jsonPath("$.soldTickets").value(40));
+    }
+
+    @Test
+    void updateEvent_publishedPriceChangeWithSold_returns409FrozenPrice() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(5));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "99.50", "100");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Event Price Frozen"))
+                .andExpect(jsonPath("$.detail").value(containsString("price is frozen once tickets are reserved")));
+    }
+
+    @Test
+    void updateEvent_publishedUnchangedPriceWithSold_returns200() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(5));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "150");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.price").value(149.99))
+                .andExpect(jsonPath("$.capacity").value(150))
+                .andExpect(jsonPath("$.availableTickets").value(145));
+    }
+
+    @Test
+    void updateEvent_publishedPriceChangeWithNoSold_returns200() throws Exception {
+        stubOwnedEvent(ownedPublishedEvent(0));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "99.50", "100");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.price").value(99.50));
+    }
+
+    @Test
+    void updateEvent_publishedForeignEvent_returns404() throws Exception {
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(updateAsOrganizer(body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2020-05-20T19:00:00\"", "99.50", "100")))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"));
+    }
+
+    @Test
     void deleteDraft_emptyDraft_returns204AndDeletesTheRow() throws Exception {
         stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
         when(seatHoldRepository.existsByEventId(EVENT_ID)).thenReturn(false);
@@ -666,6 +760,14 @@ class EventManagementControllerTest {
     /** A DRAFT owned by the caller that already sold {@code soldTickets} of its 100 seat capacity. */
     private Event ownedDraftWithSoldTickets(int soldTickets) {
         Event event = ownedEvent(EventStatus.DRAFT, FUTURE_START);
+        event.setSoldTickets(soldTickets);
+        event.setAvailableTickets(100 - soldTickets);
+        return event;
+    }
+
+    /** A PUBLISHED owned by the caller that already sold {@code soldTickets} of its 100 seat capacity. */
+    private Event ownedPublishedEvent(int soldTickets) {
+        Event event = ownedEvent(EventStatus.PUBLISHED, FUTURE_START);
         event.setSoldTickets(soldTickets);
         event.setAvailableTickets(100 - soldTickets);
         return event;

@@ -183,22 +183,27 @@ class EventManagementController {
         return EventManagementResponse.from(eventService.publish(principal, id));
     }
 
-    @Operation(summary = "Edit a draft event",
-            description = "Requires the ORGANIZER role. Rewrites every editable field of the caller's own draft - "
-                    + "name, description, venue, city, startsAt, price and capacity - under the same rules as "
-                    + "creation: the start has to stay in the future and the new capacity has to cover the tickets "
-                    + "already sold, each violation answered with a 400 naming the offending field. While nothing is "
-                    + "sold the free pool is reset to the new capacity; the status is never changed by an edit. An "
-                    + "event of another organizer, a seeded event without an owner and an unknown id all answer the "
-                    + "same 404; a status an edit is not allowed from is refused by the central status guard with a "
-                    + "409 naming it.",
+    @Operation(summary = "Edit a draft or a published event",
+            description = "Requires the ORGANIZER role. Rewrites every editable field of the caller's own event - "
+                    + "name, description, venue, city, startsAt, price and capacity. A DRAFT is edited under the "
+                    + "same rules as creation: the start has to stay in the future and the new capacity has to cover "
+                    + "the tickets already sold. A PUBLISHED event may additionally be moved to any date - including "
+                    + "a past one, because the future-date rule belongs to create and publish only - while the "
+                    + "capacity floor and the ticket-pool reset (availableTickets = capacity - soldTickets) apply to "
+                    + "both. Its price is still editable while nothing is sold, but once tickets are reserved the "
+                    + "price is frozen and any attempt to change it is refused with a 409; sending the unchanged "
+                    + "price is accepted. A capacity below the tickets already sold is a 400 naming both numbers; a "
+                    + "start not in the future on a draft is a 400 naming startsAt. The status is never changed by an "
+                    + "edit. An event of another organizer, a seeded event without an owner and an unknown id all "
+                    + "answer the same 404; a status an edit is not allowed from is refused by the central status "
+                    + "guard with a 409 naming it.",
             responses = {
-                    @ApiResponse(responseCode = "200", description = "The draft is updated and returned with its new values",
+                    @ApiResponse(responseCode = "200", description = "The event is updated and returned with its new values",
                             content = @Content(mediaType = "application/json",
                                     schema = @Schema(implementation = EventManagementResponse.class))),
                     @ApiResponse(responseCode = "400", description = "Validation failed - a blank field, a start not in "
-                            + "the future or a capacity below the tickets already sold - the offending field is named "
-                            + "in the errors map",
+                            + "the future on a draft, or a capacity below the tickets already sold (the detail names "
+                            + "both the sold and the requested values) - the offending field is named in the errors map",
                             content = @Content(mediaType = "application/problem+json")),
                     @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
                             content = @Content(mediaType = "application/problem+json")),
@@ -207,7 +212,9 @@ class EventManagementController {
                     @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
                             content = @Content(mediaType = "application/problem+json")),
                     @ApiResponse(responseCode = "409", description = "Editing is not allowed from the current status - "
-                            + "currentStatus and requestedStatus in the body name the rejected transition",
+                            + "currentStatus and requestedStatus in the body name the rejected transition - or a "
+                            + "published event already sold tickets and the request tried to change its frozen price, "
+                            + "which is reported with the title Event Price Frozen",
                             content = @Content(mediaType = "application/problem+json"))
             })
     @Parameters({
@@ -225,7 +232,7 @@ class EventManagementController {
             @Parameter(hidden = true) AuthenticatedPrincipal principal,
             @PathVariable long id,
             @Valid @RequestBody EventUpdateRequest request) {
-        return EventManagementResponse.from(eventService.updateDraft(principal, id, request));
+        return EventManagementResponse.from(eventService.updateEvent(principal, id, request));
     }
 
     @Operation(summary = "Delete a draft event that handed out no tickets",

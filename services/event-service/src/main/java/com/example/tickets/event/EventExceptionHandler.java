@@ -97,6 +97,20 @@ class EventExceptionHandler {
     }
 
     /**
+     * An edit of a published event that tries to change the ticket price after tickets were reserved
+     * for it. The price the customers booked at is binding from the first reservation on, so the
+     * rejection is a conflict on the current state of the event rather than a bad request body
+     * (issue #172, req 4.6).
+     */
+    @ExceptionHandler(EventPriceFrozenException.class)
+    ProblemDetail handleEventPriceFrozenException(EventPriceFrozenException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Event Price Frozen");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
      * A lifecycle action the status of the event does not allow. Both statuses travel as properties
      * as well as inside {@code detail}, so an organizer client can branch on them instead of parsing
      * the message (issue #163, req 3.3-3.6). Deleting an event has no resulting status, so

@@ -118,6 +118,77 @@ class EventEditDeleteFlowTest {
     }
 
     @Test
+    void updateEvent_publishedEdit_persistsNewValuesPastDateAndResetsThePool() throws Exception {
+        Event event = ownedEvent("Before Published Fest", EventStatus.PUBLISHED, 50, 0);
+        LocalDateTime pastStart = LocalDateTime.now().minusDays(10).withNano(0);
+
+        mockMvc.perform(update(event.getId(), """
+                {
+                    "name": "After Published Fest",
+                    "description": "rewritten after going live",
+                    "venue": "New Arena",
+                    "city": "Gdansk",
+                    "startsAt": "%s",
+                    "price": 42.50,
+                    "capacity": 300
+                }
+                """.formatted(pastStart)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PUBLISHED"))
+                .andExpect(jsonPath("$.capacity").value(300))
+                .andExpect(jsonPath("$.availableTickets").value(300));
+
+        Event committed = reload(event.getId());
+        assertThat(committed.getName()).isEqualTo("After Published Fest");
+        assertThat(committed.getVenue()).isEqualTo("New Arena");
+        assertThat(committed.getCity()).isEqualTo("Gdansk");
+        assertThat(committed.getStartsAt()).isEqualTo(pastStart);
+        assertThat(committed.getPrice()).isEqualByComparingTo(new BigDecimal("42.50"));
+        assertThat(committed.getStatus()).isEqualTo(EventStatus.PUBLISHED);
+        assertThat(committed.getAvailableTickets()).isEqualTo(300);
+    }
+
+    @Test
+    void updateEvent_publishedCapacityBelowSold_returns400AndKeepsStoredEvent() throws Exception {
+        Event event = ownedEvent("Sold Published", EventStatus.PUBLISHED, 40, 5);
+
+        mockMvc.perform(update(event.getId(), bodyWithCapacity("\"2099-01-01T19:00:00\"", "3")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.capacity").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("3")))
+                .andExpect(jsonPath("$.detail").value(containsString("5 tickets already sold")));
+
+        Event committed = reload(event.getId());
+        assertThat(committed.getName()).isEqualTo("Sold Published");
+        assertThat(committed.getAvailableTickets()).isEqualTo(40);
+        assertThat(committed.getSoldTickets()).isEqualTo(5);
+    }
+
+    @Test
+    void updateEvent_publishedPriceChangeWithSold_returns409AndKeepsStoredPrice() throws Exception {
+        Event event = ownedEvent("Sold Published", EventStatus.PUBLISHED, 40, 5);
+
+        mockMvc.perform(update(event.getId(), """
+                {
+                    "name": "Sold Published",
+                    "description": "trying to reprice",
+                    "venue": "Arena",
+                    "city": "Warsaw",
+                    "startsAt": "2099-01-01T19:00:00",
+                    "price": 99.99,
+                    "capacity": 45
+                }
+                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.title").value("Event Price Frozen"))
+                .andExpect(jsonPath("$.detail").value(containsString("price is frozen once tickets are reserved")));
+
+        Event committed = reload(event.getId());
+        assertThat(committed.getPrice()).isEqualByComparingTo(new BigDecimal("25.00"));
+        assertThat(committed.getAvailableTickets()).isEqualTo(40);
+    }
+
+    @Test
     void deleteDraft_emptyDraft_returns204AndTheRowGoneAnswers404Afterwards() throws Exception {
         Event event = ownedEvent("Empty Draft", EventStatus.DRAFT, 120, 0);
         long id = event.getId();

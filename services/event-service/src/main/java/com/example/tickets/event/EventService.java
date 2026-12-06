@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -65,31 +66,50 @@ class EventService {
     }
 
     /**
-     * Rewrites every editable field of the caller's own draft {@code id} in place (issue #168,
-     * req 4.4). The owner-scoped lookup runs first, so a foreign owner, an ownerless seeded row and
-     * an unknown id all answer the one 404 (see {@link #ownedOrThrow}) before the event is even
-     * inspected. The central {@link EventStatusGuard} then has to allow the {@code EDIT} action, so
-     * a lifecycle state that does not permit editing is refused with its usual 409 naming the
-     * status. Only then the same rules as creation apply: {@code startsAt} has to be strictly in the
-     * future compared with the injected clock (field-level 400 naming {@code startsAt}, req 3.2), and
-     * the new capacity has to cover the tickets already sold - a draft only ever holds reservations
-     * once it was published, so shrinking it below {@code soldTickets} would make the ticket pool
-     * inconsistent and is rejected with a field-level 400 naming {@code capacity}. The pool is then
-     * reset so that {@code availableTickets + soldTickets} equals the new capacity: with nothing sold
-     * the whole capacity is free again, otherwise the sold tickets stay reserved. The mutation runs
-     * on the managed entity and is flushed by the surrounding transaction.
+     * Rewrites every editable field of the caller's own event {@code id} in place - a draft freely
+     * (issue #168, req 4.4) and a published event under the extra rules below (issue #172, req 4.5,
+     * 4.6). The owner-scoped lookup runs first, so a foreign owner, an ownerless seeded row and an
+     * unknown id all answer the one 404 (see {@link #findOwnedOrThrow}) before the event is even
+     * inspected. The central {@link EventStatusGuard} then has to allow the {@code EDIT} action, so a
+     * lifecycle state that does not permit editing is refused with its usual 409 naming the status.
+     * Only then the shared rules apply: the new capacity has to cover the tickets already sold - a
+     * capacity below {@code soldTickets} would make the ticket pool inconsistent and is rejected with
+     * a field-level 400 naming {@code capacity} together with the sold and the requested values - and
+     * the pool is reset to {@code capacity - soldTickets} so the sold tickets stay reserved while the
+     * rest becomes free again.
+     *
+     * <p>The two status-dependent rules are the start and, for a published event, the price:
+     * <ul>
+     *   <li>a {@code DRAFT} keeps the creation rule that {@code startsAt} is strictly in the future
+     *       (field-level 400 naming {@code startsAt}, req 3.2); a {@code PUBLISHED} event may be moved
+     *       to any date, including a past one, because the future-date rule belongs to create and
+     *       publish only (req 4.5 / assumption 6);</li>
+     *   <li>a {@code PUBLISHED} event whose price is compared with {@link java.math.BigDecimal#compareTo}
+     *       may still be repriced while nothing is sold, but the moment {@code soldTickets > 0} the
+     *       price the customers booked at is frozen and any attempt to move it is refused with a 409
+     *       ({@link EventPriceFrozenException}); sending the unchanged price is accepted. A draft is
+     *       never subject to this freeze.</li>
+     * </ul>
+     * The mutation runs on the managed entity and is flushed by the surrounding transaction.
      */
     @Transactional
-    Event updateDraft(AuthenticatedPrincipal principal, long id, EventUpdateRequest request) {
+    Event updateEvent(AuthenticatedPrincipal principal, long id, EventUpdateRequest request) {
         Event event = findOwnedOrThrow(principal, id);
         statusGuard.requireEditAllowed(event);
-        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), clock.getZone());
-        if (request.startsAt() == null || !request.startsAt().isAfter(now)) {
-            throw new EventValidationException("startsAt", "must be in the future");
+        boolean published = event.getStatus() == EventStatus.PUBLISHED;
+        if (!published) {
+            LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), clock.getZone());
+            if (request.startsAt() == null || !request.startsAt().isAfter(now)) {
+                throw new EventValidationException("startsAt", "must be in the future");
+            }
         }
         if (request.capacity() < event.getSoldTickets()) {
-            throw new EventValidationException("capacity",
-                    "must not be below the " + event.getSoldTickets() + " tickets already sold");
+            throw new EventValidationException("capacity", "capacity " + request.capacity()
+                    + " must not be below the " + event.getSoldTickets() + " tickets already sold");
+        }
+        if (published && event.getSoldTickets() > 0 && priceChanged(event.getPrice(), request.price())) {
+            throw new EventPriceFrozenException("The price is frozen once tickets are reserved; event "
+                    + id + " already sold " + event.getSoldTickets() + " tickets, so the price cannot be changed");
         }
         event.setName(request.name());
         if (request.description() != null) {
@@ -99,14 +119,20 @@ class EventService {
         event.setCity(request.city());
         event.setStartsAt(request.startsAt());
         event.setPrice(request.price());
-        if (event.getSoldTickets() == 0) {
-            event.setAvailableTickets(request.capacity());
-        } else {
-            event.setAvailableTickets(request.capacity() - event.getSoldTickets());
-        }
-        log.info("Updated draft event {} of organizer {} to capacity {} sold {}",
-                id, principal.userId(), request.capacity(), event.getSoldTickets());
+        event.setAvailableTickets(request.capacity() - event.getSoldTickets());
+        log.info("Updated {} event {} of organizer {} to capacity {} sold {}",
+                published ? "published" : "draft", id, principal.userId(),
+                request.capacity(), event.getSoldTickets());
         return event;
+    }
+
+    /**
+     * True when {@code requested} differs from {@code current} in value, ignoring the scale, so an
+     * unchanged price sent as {@code 149.99} vs a stored {@code 149.990} is still accepted. A missing
+     * stored price counts as a change.
+     */
+    private static boolean priceChanged(BigDecimal current, BigDecimal requested) {
+        return current == null || current.compareTo(requested) != 0;
     }
 
     /**
