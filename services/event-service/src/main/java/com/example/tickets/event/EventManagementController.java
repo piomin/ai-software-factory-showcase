@@ -4,17 +4,21 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.List;
 
 /**
  * Organizer-facing endpoints of event-service. Identity comes from the {@code X-User-Id} /
@@ -65,5 +69,70 @@ class EventManagementController {
         Event event = eventService.createDraft(principal, request);
         return ResponseEntity.created(URI.create("/api/events/" + event.getId()))
                 .body(EventManagementResponse.from(event));
+    }
+
+    @Operation(summary = "List the caller's own events",
+            description = "Requires the ORGANIZER role. Returns every event owned by the caller in any status - "
+                    + "drafts included - newest start first, each with its capacity (availableTickets + soldTickets), "
+                    + "sold and available ticket counters and cancellation state. Seeded events without an owner "
+                    + "are never included.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "The organizer's own events, newest first",
+                            content = @Content(mediaType = "application/json",
+                                    array = @ArraySchema(schema = @Schema(implementation = OwnerEventResponse.class)))),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @GetMapping("/mine")
+    List<OwnerEventResponse> listOwnedEvents(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal) {
+        return eventService.listOwned(principal).stream()
+                .map(OwnerEventResponse::from)
+                .toList();
+    }
+
+    @Operation(summary = "Read the full details of an owned event",
+            description = "Requires the ORGANIZER role. Returns the management view of an event owned by the caller, "
+                    + "including the description and the cancellation reason. An event owned by another organizer, a "
+                    + "seeded event without an owner and an unknown id are all answered with the same 404 Problem "
+                    + "Detail as a missing event, so none of them can be distinguished (req 4.3).",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Full management view of the owned event",
+                            content = @Content(mediaType = "application/json",
+                                    schema = @Schema(implementation = EventManagementResponse.class))),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @GetMapping("/{id}/management")
+    EventManagementResponse getOwnedEvent(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal,
+            @PathVariable long id) {
+        return EventManagementResponse.from(eventService.ownedOrThrow(principal, id));
     }
 }
