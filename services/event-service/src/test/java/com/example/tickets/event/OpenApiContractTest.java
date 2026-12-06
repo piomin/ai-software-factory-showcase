@@ -126,6 +126,36 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsEditAndDeleteManagementOperationsWithUpdateRequestSchema() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].put")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].delete")).isNotNull();
+        for (String code : List.of("200", "400", "401", "403", "404", "409")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{id}/management'].put.responses['" + code + "']"))
+                    .as("response %s of PUT /api/events/{id}/management", code)
+                    .isNotNull();
+        }
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].delete.responses['204']"))
+                .as("204 of DELETE /api/events/{id}/management")
+                .isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/{id}/management'].put.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+
+        assertThat(body).contains("\"EventUpdateRequest\"");
+        for (String field : List.of("name", "description", "venue", "city", "startsAt", "price", "capacity")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['EventUpdateRequest'].properties['" + field + "']"))
+                    .as("EventUpdateRequest.%s", field)
+                    .isNotNull();
+        }
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
