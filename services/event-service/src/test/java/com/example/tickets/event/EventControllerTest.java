@@ -24,7 +24,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class EventControllerTest {
 
     private final EventRepository repository = Mockito.mock(EventRepository.class);
-    private final EventController controller = new EventController(repository);
+    private final SectorRepository sectorRepository = Mockito.mock(SectorRepository.class);
+    private final SeatRepository seatRepository = Mockito.mock(SeatRepository.class);
+    private final EventController controller = new EventController(repository, sectorRepository, seatRepository);
 
     @Test
     void listEvents_returnsThreeEvents() {
