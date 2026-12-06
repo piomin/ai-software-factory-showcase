@@ -156,6 +156,31 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_documentsPublishedEditSemanticsOnThePutOperation() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        String operation = JsonPath.read(body, "$.paths['/api/events/{id}/management'].put.description");
+        assertThat(operation)
+                .as("PUT /api/events/{id}/management documents the published branch")
+                .contains("PUBLISHED")
+                .contains("past one")
+                .contains("price is frozen");
+
+        String conflict = JsonPath.read(body,
+                "$.paths['/api/events/{id}/management'].put.responses['409'].description");
+        assertThat(conflict).as("409 documents the frozen price").contains("Event Price Frozen");
+
+        String validation = JsonPath.read(body,
+                "$.paths['/api/events/{id}/management'].put.responses['400'].description");
+        assertThat(validation)
+                .as("400 documents the capacity floor naming both values")
+                .contains("below the tickets already sold")
+                .contains("requested values");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
