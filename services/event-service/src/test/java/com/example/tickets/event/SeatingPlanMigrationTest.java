@@ -36,8 +36,11 @@ class SeatingPlanMigrationTest {
 
             JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
 
-            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 
+            // V6 generates the default plans for the events that exist when it runs, i.e. the three
+            // rows seeded by V2; the public catalogue fixtures added by V8 are not bookable and
+            // deliberately come without a plan.
             List<Map<String, Object>> plans = jdbc.queryForList("""
                     SELECT e.name,
                            e.available_tickets,
@@ -48,6 +51,7 @@ class SeatingPlanMigrationTest {
                            (SELECT COUNT(*) FROM seats st WHERE st.event_id = e.id AND st.status = 'FREE') AS free_seats,
                            (SELECT COUNT(DISTINCT st.row_label) FROM seats st WHERE st.event_id = e.id) AS rows_used
                     FROM events e
+                    WHERE e.name IN ('Rock Fest 2025', 'Jazz Evening', 'Classical Symphony')
                     ORDER BY e.id
                     """);
 

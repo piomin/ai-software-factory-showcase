@@ -45,6 +45,20 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_describesPublicEventFieldsAndTheNotReservableResponse() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).contains("\"city\"");
+        assertThat(body).contains("\"status\"");
+        assertThat(body).contains("\"enum\":[\"DRAFT\",\"PUBLISHED\",\"CANCELLED\",\"FINISHED\"]");
+        assertThat(body).contains("\"415\"");
+        assertThat(body).contains("Event is not reservable");
+    }
+
+    @Test
     void apiDocs_listsSeatHoldEndpointsOfRunningService() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())

@@ -23,20 +23,19 @@ class PaymentService {
 
     private static final String DECLINE_LAST4 = "0002";
 
-    private final BookingRepository bookingRepository;
+    private final BookingService bookingService;
     private final PaymentRepository paymentRepository;
     private final Clock clock;
 
-    PaymentService(BookingRepository bookingRepository, PaymentRepository paymentRepository, Clock clock) {
-        this.bookingRepository = bookingRepository;
+    PaymentService(BookingService bookingService, PaymentRepository paymentRepository, Clock clock) {
+        this.bookingService = bookingService;
         this.paymentRepository = paymentRepository;
         this.clock = clock;
     }
 
     @Transactional
-    PaymentResponse pay(long bookingId, PaymentRequest request) {
-        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
-                .orElseThrow(() -> new BookingNotFoundException(bookingId));
+    PaymentResponse pay(long bookingId, Long customerId, PaymentRequest request) {
+        Booking booking = bookingService.requireOwnedBooking(bookingId, customerId, true);
 
         guardReservation(booking);
 
@@ -62,9 +61,8 @@ class PaymentService {
     }
 
     @Transactional(readOnly = true)
-    List<PaymentResponse> history(long bookingId) {
-        bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new BookingNotFoundException(bookingId));
+    List<PaymentResponse> history(long bookingId, Long customerId) {
+        bookingService.requireOwnedBooking(bookingId, customerId, false);
         return paymentRepository.findByBookingId(bookingId).stream()
                 .map(PaymentResponse::from)
                 .toList();

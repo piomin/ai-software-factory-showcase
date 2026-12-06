@@ -56,6 +56,10 @@ class PaymentControllerTest {
     private static final String DECLINE_CARD = "4000000000000002";  // last4 0002 -> test-decline
     private static final String RETRY_CARD = "5555555555554444";    // last4 4444
 
+    private static final String CUSTOMER_ID = "X-Customer-Id";
+    private static final long OWNER = 700L;
+    private static final long OTHER_CUSTOMER = 701L;
+
     @Autowired
     private WebApplicationContext webApplicationContext;
 
@@ -98,8 +102,10 @@ class PaymentControllerTest {
     }
 
     private Booking bookingEntity(String amount, LocalDateTime expiresAt) {
-        return new Booking(null, 500L, "Customer", 2, Booking.Status.PENDING_PAYMENT,
+        Booking booking = new Booking(null, 500L, "Customer", 2, Booking.Status.PENDING_PAYMENT,
                 new BigDecimal(amount), LocalDateTime.ofInstant(FIXED_INSTANT, ZoneOffset.UTC), expiresAt);
+        booking.setCustomerId(OWNER);
+        return booking;
     }
 
     private String paymentJson(String cardNumber) {
@@ -117,6 +123,7 @@ class PaymentControllerTest {
     void pay_withValidCard_returns200SuccessAndConfirmsBooking() throws Exception {
         long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isOk())
@@ -128,7 +135,7 @@ class PaymentControllerTest {
                 .andExpect(content().string(not(containsString(SUCCESS_CARD))))
                 .andExpect(content().string(not(containsString("card declined"))));
 
-        mockMvc.perform(get("/api/bookings/" + id).contentType(MediaType.APPLICATION_JSON))
+        mockMvc.perform(get("/api/bookings/" + id).header(CUSTOMER_ID, OWNER).contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
     }
@@ -137,6 +144,7 @@ class PaymentControllerTest {
     void pay_withDeclineCard_returns200DeclinedThenRetrySucceeds() throws Exception {
         long id = savePendingBooking("45.00", ACTIVE_EXPIRES_AT);
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(DECLINE_CARD)))
                 .andExpect(status().isOk())
@@ -146,18 +154,19 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.cardLast4").value("0002"))
                 .andExpect(content().string(not(containsString(DECLINE_CARD))));
 
-        mockMvc.perform(get("/api/bookings/" + id).contentType(MediaType.APPLICATION_JSON))
+        mockMvc.perform(get("/api/bookings/" + id).header(CUSTOMER_ID, OWNER).contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
 
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(RETRY_CARD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.cardLast4").value("4444"));
 
-        mockMvc.perform(get("/api/bookings/" + id).contentType(MediaType.APPLICATION_JSON))
+        mockMvc.perform(get("/api/bookings/" + id).header(CUSTOMER_ID, OWNER).contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
     }
@@ -173,7 +182,7 @@ class PaymentControllerTest {
         java.util.concurrent.Callable<Throwable> task = () -> {
             start.await();
             try {
-                paymentService.pay(id, request);
+                paymentService.pay(id, OWNER, request);
                 return null;
             } catch (RuntimeException ex) {
                 return ex;
@@ -203,6 +212,7 @@ class PaymentControllerTest {
                 Payment.Status.SUCCESS, LocalDateTime.ofInstant(FIXED_INSTANT, ZoneOffset.UTC), "9999"));
 
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isConflict())
@@ -214,11 +224,14 @@ class PaymentControllerTest {
 
     @Test
     void pay_bookingAlreadyConfirmed_returns409() throws Exception {
-        Booking confirmed = bookingRepository.save(new Booking(
+        Booking toConfirm = new Booking(
                 null, 500L, "Customer", 2, Booking.Status.CONFIRMED, new BigDecimal("30.00"),
-                LocalDateTime.ofInstant(FIXED_INSTANT, ZoneOffset.UTC), ACTIVE_EXPIRES_AT));
+                LocalDateTime.ofInstant(FIXED_INSTANT, ZoneOffset.UTC), ACTIVE_EXPIRES_AT);
+        toConfirm.setCustomerId(OWNER);
+        Booking confirmed = bookingRepository.save(toConfirm);
 
         mockMvc.perform(post("/api/bookings/" + confirmed.getId() + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isConflict())
@@ -231,6 +244,7 @@ class PaymentControllerTest {
         long id = savePendingBooking("30.00", EXPIRED_EXPIRES_AT);
 
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isConflict())
@@ -241,6 +255,7 @@ class PaymentControllerTest {
     @Test
     void pay_unknownBooking_returns404() throws Exception {
         mockMvc.perform(post("/api/bookings/987654/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isNotFound())
@@ -250,24 +265,125 @@ class PaymentControllerTest {
 
     @Test
     void history_unknownBooking_returns404() throws Exception {
-        mockMvc.perform(get("/api/bookings/987655/payments").contentType(MediaType.APPLICATION_JSON))
+        mockMvc.perform(get("/api/bookings/987655/payments").header(CUSTOMER_ID, OWNER)
+                        .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Booking Not Found"))
                 .andExpect(jsonPath("$.detail").value("Booking not found for id: 987655"));
+    }
+
+    /**
+     * Negative case (req 3.4, issue #142): paying a booking owned by another customer answers with
+     * the very same 404 Problem Details an unknown id produces and records no payment.
+     */
+    @Test
+    void pay_otherCustomer_returns404IdenticalToUnknownIdAndRecordsNothing() throws Exception {
+        long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
+
+        MvcResult foreign = mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OTHER_CUSTOMER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paymentJson(SUCCESS_CARD)))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andReturn();
+
+        MvcResult unknown = mockMvc.perform(post("/api/bookings/987656/payments")
+                        .header(CUSTOMER_ID, OTHER_CUSTOMER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paymentJson(SUCCESS_CARD)))
+                .andExpect(status().isNotFound())
+                .andReturn();
+
+        var foreignBody = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(foreign.getResponse().getContentAsString());
+        var unknownBody = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(unknown.getResponse().getContentAsString());
+        assertThat(foreignBody.path("title").asText()).isEqualTo(unknownBody.path("title").asText());
+        assertThat(foreignBody.path("status").asInt()).isEqualTo(unknownBody.path("status").asInt());
+        assertThat(foreignBody.path("detail").asText())
+                .isEqualTo("Booking not found for id: " + id)
+                .isEqualTo(unknownBody.path("detail").asText().replace("987656", String.valueOf(id)));
+
+        assertThat(paymentRepository.findByBookingId(id)).isEmpty();
+    }
+
+    @Test
+    void history_otherCustomer_returns404() throws Exception {
+        long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
+        mockMvc.perform(get("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OTHER_CUSTOMER)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Booking Not Found"))
+                .andExpect(jsonPath("$.detail").value("Booking not found for id: " + id));
+    }
+
+    /**
+     * Negative case (issue #142): a booking written before ownership existed has no owner, so no
+     * caller can pay it.
+     */
+    @Test
+    void pay_legacyOwnerlessBooking_returns404ForEveryone() throws Exception {
+        Booking legacy = bookingRepository.save(new Booking(null, 500L, "Legacy User", 2,
+                Booking.Status.PENDING_PAYMENT, new BigDecimal("30.00"),
+                LocalDateTime.ofInstant(FIXED_INSTANT, ZoneOffset.UTC), ACTIVE_EXPIRES_AT));
+
+        mockMvc.perform(post("/api/bookings/" + legacy.getId() + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paymentJson(SUCCESS_CARD)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Booking Not Found"))
+                .andExpect(jsonPath("$.detail").value("Booking not found for id: " + legacy.getId()));
+
+        assertThat(paymentRepository.findByBookingId(legacy.getId())).isEmpty();
+    }
+
+    @Test
+    void pay_missingCustomerIdHeader_returns401AndChargesNothing() throws Exception {
+        long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
+        mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paymentJson(SUCCESS_CARD)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Unauthorized"))
+                .andExpect(jsonPath("$.detail").value("Missing required header: X-Customer-Id"));
+
+        assertThat(paymentRepository.findByBookingId(id)).isEmpty();
+        mockMvc.perform(get("/api/bookings/" + id).header(CUSTOMER_ID, OWNER)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
+    }
+
+    @Test
+    void history_missingCustomerIdHeader_returns401() throws Exception {
+        long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
+        mockMvc.perform(get("/api/bookings/" + id + "/payments")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.title").value("Unauthorized"));
     }
 
     @Test
     void history_returnsMaskedAttempts() throws Exception {
         long id = savePendingBooking("45.00", ACTIVE_EXPIRES_AT);
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(DECLINE_CARD)))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isOk());
 
         MvcResult result = mockMvc.perform(get("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
@@ -285,6 +401,7 @@ class PaymentControllerTest {
     void pay_blankCardNumber_returns400() throws Exception {
         long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson("   ")))
                 .andExpect(status().isBadRequest());
@@ -295,6 +412,7 @@ class PaymentControllerTest {
         long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
         String tooShort = "1234";
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(tooShort)))
                 .andExpect(status().isBadRequest())
@@ -312,6 +430,7 @@ class PaymentControllerTest {
                 }
                 """;
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -321,6 +440,7 @@ class PaymentControllerTest {
     void paymentLogsAndResponses_neverContainMoreThanLast4Digits() throws Exception {
         long id = savePendingBooking("30.00", ACTIVE_EXPIRES_AT);
         mockMvc.perform(post("/api/bookings/" + id + "/payments")
+                        .header(CUSTOMER_ID, OWNER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(paymentJson(SUCCESS_CARD)))
                 .andExpect(status().isOk());

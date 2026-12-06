@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
 @WebMvcTest({EventController.class, SeatController.class})
-@Import(OpenApiConfiguration.class)
+@Import({OpenApiConfiguration.class, TimeConfiguration.class})
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
 class OpenApiDocsEndpointTest {
@@ -37,6 +37,12 @@ class OpenApiDocsEndpointTest {
     private EventRepository eventRepository;
 
     @MockitoBean
+    private SectorRepository sectorRepository;
+
+    @MockitoBean
+    private SeatRepository seatRepository;
+
+    @MockitoBean
     private SeatHoldService seatHoldService;
 
     @Test
@@ -45,11 +51,40 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Event Service API\"");
-        assertThat(body).contains("\"version\":\"1.0.0\"");
+        assertThat(body).contains("\"version\":\"1.1.0\"");
         assertThat(body).contains("/api/events");
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
         assertThat(body).contains("/api/events/{id}/ticket-release");
+    }
+
+    @Test
+    void apiDocs_describesThePublicEventRepresentation() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("\"city\"");
+        assertThat(body).contains("\"description\"");
+        assertThat(body).contains("\"enum\":[\"DRAFT\",\"PUBLISHED\",\"CANCELLED\",\"FINISHED\"]");
+    }
+
+    @Test
+    void apiDocs_documentsThePublicFilteringAndTheNotReservableResponse() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("only PUBLISHED and FINISHED rows are returned");
+        assertThat(body).contains("same 404 Problem Detail as an unknown id");
+        assertThat(body).contains("\"415\"");
+        assertThat(body).contains("Event is not reservable");
+    }
+
+    @Test
+    void apiDocs_listsSeatMapPathAndSchema() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/events/{id}/seats");
+        assertThat(body).contains("SeatMapResponse");
+        assertThat(body).contains("SeatMapSectorResponse");
+        assertThat(body).contains("SeatMapSeatResponse");
     }
 
     @Test

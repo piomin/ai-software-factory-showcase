@@ -9,8 +9,8 @@ const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
 describe('EventList', () => {
   it('renders events when loaded', async () => {
     const mockEvents: Event[] = [
-      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', date: '2025-06-15', availableTickets: 5000, price: 50 },
-      { id: 2, name: 'Jazz Evening', venue: 'Blue Note Club', date: '2025-07-20', availableTickets: 200, price: 129.99 },
+      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', city: 'Warsaw', description: 'Doors open at 19:00.', date: '2025-06-15', status: 'PUBLISHED', availableTickets: 5000, price: 50 },
+      { id: 2, name: 'Jazz Evening', venue: 'Blue Note Club', city: 'Warsaw', description: 'Doors open at 19:00.', date: '2025-07-20', status: 'PUBLISHED', availableTickets: 200, price: 129.99 },
     ]
 
     const wrapper = mount(EventList, {
@@ -25,8 +25,8 @@ describe('EventList', () => {
 
   it('renders the formatted PLN price for each event', async () => {
     const mockEvents: Event[] = [
-      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', date: '2025-06-15', availableTickets: 5000, price: 50 },
-      { id: 2, name: 'Jazz Evening', venue: 'Blue Note Club', date: '2025-07-20', availableTickets: 200, price: 129.99 },
+      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', city: 'Warsaw', description: 'Doors open at 19:00.', date: '2025-06-15', status: 'PUBLISHED', availableTickets: 5000, price: 50 },
+      { id: 2, name: 'Jazz Evening', venue: 'Blue Note Club', city: 'Warsaw', description: 'Doors open at 19:00.', date: '2025-07-20', status: 'PUBLISHED', availableTickets: 200, price: 129.99 },
     ]
 
     const wrapper = mount(EventList, {
@@ -40,7 +40,7 @@ describe('EventList', () => {
 
   it('renders zero price as 0,00 zł', async () => {
     const mockEvents: Event[] = [
-      { id: 1, name: 'Free Festival', venue: 'City Square', date: '2025-08-01', availableTickets: 1000, price: 0 },
+      { id: 1, name: 'Free Festival', venue: 'City Square', city: 'Warsaw', description: 'Doors open at 19:00.', date: '2025-08-01', status: 'PUBLISHED', availableTickets: 1000, price: 0 },
     ]
 
     const wrapper = mount(EventList, {

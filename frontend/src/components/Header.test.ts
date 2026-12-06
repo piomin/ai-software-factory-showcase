@@ -39,6 +39,7 @@ describe('Header', () => {
     expect(wrapper.text()).toContain('Log in')
     expect(wrapper.get('a.login').attributes('href')).toBe('/login')
     expect(wrapper.find('button.logout').exists()).toBe(false)
+    expect(wrapper.find('a.profile').exists()).toBe(false)
   })
 
   it('shows the display name and a logout button when signed in', () => {
@@ -49,6 +50,15 @@ describe('Header', () => {
     expect(wrapper.get('.display-name').text()).toBe('Ada Lovelace')
     expect(wrapper.get('button.logout').text()).toBe('Log out')
     expect(wrapper.find('a.login').exists()).toBe(false)
+  })
+
+  it('links to the profile page when signed in', () => {
+    signInWithProfile()
+
+    const wrapper = mountHeader()
+
+    expect(wrapper.get('a.profile').attributes('href')).toBe('/profile')
+    expect(wrapper.get('a.profile').text()).toBe('Profile')
   })
 
   it('updates from Log in to the signed-in header after the session is restored', async () => {

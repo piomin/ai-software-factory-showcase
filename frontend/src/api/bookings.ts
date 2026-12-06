@@ -8,6 +8,8 @@ export interface Booking {
   id: number
   eventId: number
   customerName: string
+  /** Owner id from the gateway-injected identity; null on bookings predating ownership. */
+  customerId: number | null
   tickets: number
   status: BookingStatus
   amount: number
@@ -24,9 +26,9 @@ export interface PaymentResult {
   reason: string | null
 }
 
+/** Owner is not sent anymore: the gateway forwards the verified identity of the caller. */
 export interface NewBooking {
   eventId: number
-  customerName: string
   tickets: number
 }
 
@@ -55,6 +57,11 @@ function postJson(body: NewBooking | CardDetails): RequestInit {
 
 export function createBooking(booking: NewBooking): Promise<Booking> {
   return bookingRequest<Booking>('/api/bookings', postJson(booking))
+}
+
+/** The calling customer's own bookings, newest first; legacy owner-less rows never appear. */
+export function fetchMyBookings(): Promise<Booking[]> {
+  return bookingRequest<Booking[]>('/api/bookings')
 }
 
 export function fetchBooking(id: number): Promise<Booking> {

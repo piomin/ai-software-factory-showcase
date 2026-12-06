@@ -58,13 +58,55 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
-        // The internal cancellation endpoint is an addition, not a breaking change (req 5.2-5.5).
-        assertThat(body).contains("\"version\":\"1.0.0\"");
+        // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id endpoints (#142).
+        assertThat(body).contains("\"version\":\"1.2.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
         assertThat(body).contains("/api/bookings/{id}/payments");
         assertThat(body).contains("/internal/reservations/cancel-event/{eventId}");
+    }
+
+    /**
+     * The contract must document the identity headers the gateway injects and the new response
+     * field, and must no longer ask the client for a customerName in the create request (req 4.1).
+     */
+    @Test
+    void apiDocs_documentsCustomerHeadersAndOwnerlessRequest() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("\"X-Customer-Id\"");
+        assertThat(body).contains("\"X-Customer-Name\"");
+        assertThat(body).contains("\"customerId\"");
+        assertThat(schemaOf(body, "BookingRequest")).doesNotContain("\"customerName\"");
+    }
+
+    /**
+     * The contract must document the owner rule of issue #142: reading, cancelling or paying a
+     * booking of another customer is answered with the same 404 as an unknown id, and the identity
+     * header is part of every one of these endpoints.
+     */
+    @Test
+    void apiDocs_documentsOwnerOnly404RuleOnIdEndpoints() throws Exception {
+        String body = apiDocs();
+
+        assertThat(operation(body, "/api/bookings/{id}", "get").toString())
+                .contains("404").contains("X-Customer-Id");
+        assertThat(operation(body, "/api/bookings/{id}", "get").toString())
+                .contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/cancel", "post").toString())
+                .contains("404").contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/payments", "post").toString())
+                .contains("404").contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/payments", "get").toString())
+                .contains("404").contains("owned by another customer");
+    }
+
+    /** Raw JSON of one path+method operation, empty string when it is not in the document. */
+    private com.fasterxml.jackson.databind.JsonNode operation(
+            String body, String path, String method) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .path("paths").path(path).path(method);
     }
 
     @Test
@@ -93,5 +135,11 @@ class OpenApiDocsEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    /** Raw JSON of one component schema, empty string when the schema is not in the document. */
+    private String schemaOf(String body, String schemaName) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .path("components").path("schemas").path(schemaName).toString();
     }
 }
