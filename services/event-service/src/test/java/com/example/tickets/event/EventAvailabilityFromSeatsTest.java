@@ -27,6 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class EventAvailabilityFromSeatsTest {
 
+    private static final LocalDate STARTS_IN_FUTURE = LocalDate.now().plusDays(60);
+
     @Autowired
     private WebApplicationContext webApplicationContext;
 
@@ -104,8 +106,8 @@ class EventAvailabilityFromSeatsTest {
 
     @Test
     void eventWithoutSeatPlan_rendersWithStoredCounterAndDoesNotCrash() throws Exception {
-        Event event = eventRepository.saveAndFlush(new Event(null, "No Plan Fest", "Garage",
-                LocalDate.of(2026, 5, 1), 42, new BigDecimal("5.00")));
+        Event event = eventRepository.saveAndFlush(published(new Event(null, "No Plan Fest", "Garage",
+                STARTS_IN_FUTURE, 42, new BigDecimal("5.00"))));
 
         mockMvc.perform(get("/api/events/" + event.getId()))
                 .andExpect(status().isOk())
@@ -114,12 +116,21 @@ class EventAvailabilityFromSeatsTest {
     }
 
     private Event eventWithSeats(String name, int seatCount, int storedAvailableTickets) {
-        Event event = eventRepository.saveAndFlush(new Event(null, name, "Hall",
-                LocalDate.of(2026, 5, 1), storedAvailableTickets, new BigDecimal("10.00")));
+        Event event = eventRepository.saveAndFlush(published(new Event(null, name, "Hall",
+                STARTS_IN_FUTURE, storedAvailableTickets, new BigDecimal("10.00"))));
         Sector sector = sectorRepository.saveAndFlush(new Sector(event.getId(), "Standard", new BigDecimal("10.00")));
         for (int number = 1; number <= seatCount; number++) {
             seatRepository.saveAndFlush(new Seat(event.getId(), sector, "A", number));
         }
+        return event;
+    }
+
+    /**
+     * The public endpoints of issue #115 only serve published events that have not started, so a
+     * fixture that browses or reserves an event has to be one of those.
+     */
+    private static Event published(Event event) {
+        event.setStatus(EventStatus.PUBLISHED);
         return event;
     }
 

@@ -37,10 +37,32 @@ class BookingService {
         this.eventServiceClient = eventServiceClient;
     }
 
-    @Transactional
-    Booking cancel(long bookingId) {
-        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
+    /**
+     * Central ownership check (#142, req 3.4 / assumption 4): loads a booking and refuses it unless
+     * the caller is the recorded owner. A missing row, a legacy row without an owner (customer id
+     * NULL) and a row owned by somebody else all raise the very same {@link
+     * BookingNotFoundException}, so probing who owns an existing id cannot be distinguished from
+     * probing an id that does not exist.
+     *
+     * <p>Callers must run this inside a transaction when {@code forUpdate} is true - the pessimistic
+     * lock of {@link BookingRepository#findByIdForUpdate(long)} needs one; the user-facing cancel
+     * and payment flows already have it.
+     */
+    Booking requireOwnedBooking(long bookingId, Long customerId, boolean forUpdate) {
+        Booking booking = (forUpdate
+                ? bookingRepository.findByIdForUpdate(bookingId)
+                : bookingRepository.findById(bookingId))
                 .orElseThrow(() -> new BookingNotFoundException(bookingId));
+        if (booking.getCustomerId() == null || !booking.getCustomerId().equals(customerId)) {
+            // Deliberately the same error as for an unknown id: never reveal that the row exists.
+            throw new BookingNotFoundException(bookingId);
+        }
+        return booking;
+    }
+
+    @Transactional
+    Booking cancel(long bookingId, Long customerId) {
+        Booking booking = requireOwnedBooking(bookingId, customerId, true);
 
         switch (booking.getStatus()) {
             case CANCELLED -> throw new PaymentConflictException("reservation is already cancelled");

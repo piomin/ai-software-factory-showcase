@@ -5,6 +5,7 @@ import {
   cancelBooking,
   createBooking,
   fetchBooking,
+  fetchMyBookings,
   payBooking,
   type Booking,
   type PaymentResult,
@@ -14,6 +15,7 @@ const pendingBooking: Booking = {
   id: 42,
   eventId: 7,
   customerName: 'Ada Lovelace',
+  customerId: 7,
   tickets: 2,
   status: 'PENDING_PAYMENT',
   amount: 259.98,
@@ -55,17 +57,31 @@ describe('bookings api client', () => {
   })
 
   describe('createBooking', () => {
-    it('posts the booking and returns the created booking', async () => {
+    it('posts the booking without a customer name and returns the created booking', async () => {
       mockResponse(201, pendingBooking)
 
-      const result = await createBooking({ eventId: 7, customerName: 'Ada Lovelace', tickets: 2 })
+      const result = await createBooking({ eventId: 7, tickets: 2 })
 
       expect(result).toEqual(pendingBooking)
       const { path, init } = lastRequest()
       expect(path).toBe('/api/bookings')
       expect(init.method).toBe('POST')
       expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
-      expect(init.body).toBe(JSON.stringify({ eventId: 7, customerName: 'Ada Lovelace', tickets: 2 }))
+      expect(init.body).toBe(JSON.stringify({ eventId: 7, tickets: 2 }))
+    })
+  })
+
+  describe('fetchMyBookings', () => {
+    it('gets the caller\'s bookings from the list endpoint', async () => {
+      const list: Booking[] = [pendingBooking, { ...pendingBooking, id: 41, customerName: 'Ada Lovelace' }]
+      mockResponse(200, list)
+
+      const result = await fetchMyBookings()
+
+      expect(result).toEqual(list)
+      const { path, init } = lastRequest()
+      expect(path).toBe('/api/bookings')
+      expect(init.method).toBeUndefined()
     })
   })
 
@@ -144,7 +160,7 @@ describe('bookings api client', () => {
       status: 503,
     })
 
-    const error = await expectRejection(createBooking({ eventId: 7, customerName: 'Ada Lovelace', tickets: 2 }))
+    const error = await expectRejection(createBooking({ eventId: 7, tickets: 2 }))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error.message).toBe('Payments are temporarily unavailable')
