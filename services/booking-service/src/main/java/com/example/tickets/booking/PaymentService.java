@@ -25,11 +25,14 @@ class PaymentService {
 
     private final BookingService bookingService;
     private final PaymentRepository paymentRepository;
+    private final SeatHoldCoordinator seatHoldCoordinator;
     private final Clock clock;
 
-    PaymentService(BookingService bookingService, PaymentRepository paymentRepository, Clock clock) {
+    PaymentService(BookingService bookingService, PaymentRepository paymentRepository,
+                   SeatHoldCoordinator seatHoldCoordinator, Clock clock) {
         this.bookingService = bookingService;
         this.paymentRepository = paymentRepository;
+        this.seatHoldCoordinator = seatHoldCoordinator;
         this.clock = clock;
     }
 
@@ -52,6 +55,11 @@ class PaymentService {
                 null, bookingId, booking.getAmount(), status, LocalDateTime.now(clock), card.last4()));
 
         if (status == Payment.Status.SUCCESS) {
+            // Seats are sold before the booking is confirmed (req 5.3): when event-service refuses
+            // the sell, this transaction rolls back - the payment is not recorded either and the
+            // seats stay HELD. A DECLINED card never touches the seats, they are only freed by
+            // cancel or the expiry run (req 4.4).
+            seatHoldCoordinator.sell(booking);
             booking.setStatus(Booking.Status.CONFIRMED);
         }
 

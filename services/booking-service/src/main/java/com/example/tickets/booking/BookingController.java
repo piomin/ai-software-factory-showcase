@@ -55,7 +55,8 @@ class BookingController {
             description = "seats and tickets were both provided or both left out, or the seat list is "
                     + "empty, has more than 10 ids or contains a null seat id",
             content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "409", description = "At least one of the requested seats is no longer free",
+    @ApiResponse(responseCode = "409", description = "At least one of the requested seats is no longer "
+            + "free; the Problem Details list them under unavailableSeats so the caller can show them",
             content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @PostMapping
     ResponseEntity<BookingResponse> createBooking(

@@ -37,6 +37,36 @@ class BookingExceptionHandler {
         return problemDetail;
     }
 
+    /**
+     * event-service refused a seat hold (req 4.2, 6.4): the same 409 the caller is used to, plus the
+     * seats that made it fail under {@code unavailableSeats} so the UI can point them out. The seats
+     * come from event-service's own Problem Details and are replayed unchanged.
+     */
+    @ExceptionHandler(SeatsUnavailableException.class)
+    ProblemDetail handleSeatsUnavailableException(SeatsUnavailableException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Seats unavailable");
+        problemDetail.setDetail(ex.getReason());
+        problemDetail.setProperty("unavailableSeats", ex.getUnavailableSeats());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(SeatHoldNotFoundException.class)
+    ProblemDetail handleSeatHoldNotFoundException(SeatHoldNotFoundException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(ex.getStatusCode().value());
+        problemDetail.setTitle("Seat Hold Not Found");
+        problemDetail.setDetail(ex.getReason());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(SeatHoldConflictException.class)
+    ProblemDetail handleSeatHoldConflictException(SeatHoldConflictException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(ex.getStatusCode().value());
+        problemDetail.setTitle("Seat Hold Conflict");
+        problemDetail.setDetail(ex.getReason());
+        return problemDetail;
+    }
+
     @ExceptionHandler(ServiceUnavailableException.class)
     ProblemDetail handleServiceUnavailableException(ServiceUnavailableException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(ex.getStatusCode().value());

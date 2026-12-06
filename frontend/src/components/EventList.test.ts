@@ -53,8 +53,8 @@ describe('EventList', () => {
 
   it('links every event to its booking page', async () => {
     const mockEvents: Event[] = [
-      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', date: '2025-06-15', availableTickets: 5000, price: 50 },
-      { id: 7, name: 'Jazz Evening', venue: 'Blue Note Club', date: '2025-07-20', availableTickets: 200, price: 129.99 },
+      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', city: 'Krakow', description: 'Three days of rock.', date: '2025-06-15', status: 'PUBLISHED', availableTickets: 5000, price: 50 },
+      { id: 7, name: 'Jazz Evening', venue: 'Blue Note Club', city: 'Gdansk', description: 'An evening of jazz.', date: '2025-07-20', status: 'PUBLISHED', availableTickets: 200, price: 129.99 },
     ]
 
     const wrapper = mountList({ events: mockEvents })
