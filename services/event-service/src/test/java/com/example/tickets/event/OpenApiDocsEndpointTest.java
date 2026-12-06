@@ -36,6 +36,12 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SectorRepository sectorRepository;
+
+    @MockitoBean
+    private SeatRepository seatRepository;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();
@@ -47,6 +53,16 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
         assertThat(body).contains("/api/events/{id}/ticket-release");
+    }
+
+    @Test
+    void apiDocs_listsSeatMapPathAndSchema() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/events/{id}/seats");
+        assertThat(body).contains("SeatMapResponse");
+        assertThat(body).contains("SeatMapSectorResponse");
+        assertThat(body).contains("SeatMapSeatResponse");
     }
 
     @Test
