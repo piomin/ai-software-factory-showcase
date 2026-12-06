@@ -1,5 +1,6 @@
 package com.example.tickets.event;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +12,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -69,6 +72,20 @@ class OpenApiContractTest {
         assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
         assertThat(body).contains("\"SeatHoldRequest\"");
         assertThat(body).contains("\"SeatHoldResponse\"");
+    }
+
+    @Test
+    void apiDocs_listsOrganizerCreateEventOperation() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events'].post")).isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events'].post.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events'].post.responses['403']")).isNotNull();
+        assertThat(body).contains("EventManagementResponse");
     }
 
     @Test
