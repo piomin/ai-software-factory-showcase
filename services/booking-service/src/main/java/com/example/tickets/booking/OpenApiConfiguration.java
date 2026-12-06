@@ -18,6 +18,6 @@ class OpenApiConfiguration {
         return new OpenAPI().info(new Info()
                 .title("Booking Service API")
                 .description("Bookings, cancellation and payments of booking-service")
-                .version("1.0.0"));
+                .version("1.1.0"));
     }
 }

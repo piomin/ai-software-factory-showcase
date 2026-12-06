@@ -36,6 +36,12 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SectorRepository sectorRepository;
+
+    @MockitoBean
+    private SeatRepository seatRepository;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();
@@ -66,6 +72,16 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("same 404 Problem Detail as an unknown id");
         assertThat(body).contains("\"415\"");
         assertThat(body).contains("Event is not reservable");
+    }
+
+    @Test
+    void apiDocs_listsSeatMapPathAndSchema() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/events/{id}/seats");
+        assertThat(body).contains("SeatMapResponse");
+        assertThat(body).contains("SeatMapSectorResponse");
+        assertThat(body).contains("SeatMapSeatResponse");
     }
 
     @Test

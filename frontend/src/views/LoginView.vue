@@ -1,10 +1,7 @@
 <script setup lang="ts">
-// Placeholder sign-in screen; the login form is added by a later task (issue #97 follow-ups).
+import LoginForm from '../components/LoginForm.vue'
 </script>
 
 <template>
-  <section class="placeholder">
-    <h2>Log in</h2>
-    <p>Sign-in form coming soon.</p>
-  </section>
+  <LoginForm />
 </template>

@@ -1,6 +1,8 @@
 package com.example.tickets.event;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -9,6 +11,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/events")
@@ -16,10 +21,14 @@ class EventController {
 
     private final EventRepository eventRepository;
     private final Clock clock;
+    private final SectorRepository sectorRepository;
+    private final SeatRepository seatRepository;
 
-    EventController(EventRepository eventRepository, Clock clock) {
+    EventController(EventRepository eventRepository, Clock clock, SectorRepository sectorRepository, SeatRepository seatRepository) {
         this.eventRepository = eventRepository;
         this.clock = clock;
+        this.sectorRepository = sectorRepository;
+        this.seatRepository = seatRepository;
     }
 
     @GetMapping
@@ -38,6 +47,30 @@ class EventController {
         return eventRepository.findPublicById(id)
                 .map(event -> ResponseEntity.ok(EventResponse.from(event, clock)))
                 .orElseThrow(() -> new EventNotFoundException(id));
+    }
+
+    @GetMapping("/{id}/seats")
+    @Operation(summary = "Get the seating plan of an event",
+            description = "Returns the whole plan - every sector, row and seat with its status - in a single "
+                    + "response of up to 2000 seats (no pagination).",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "Seating plan of the event",
+                            content = @Content(schema = @Schema(implementation = SeatMapResponse.class))),
+                    @ApiResponse(responseCode = "404", description = "Event not found",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    SeatMapResponse getSeatMap(@PathVariable long id) {
+        eventRepository.findById(id).orElseThrow(() -> new EventNotFoundException(id));
+        List<Sector> sectors = sectorRepository.findByEventId(id);
+        Map<Long, Sector> sectorsById = sectors.stream()
+                .collect(Collectors.toMap(Sector::getId, Function.identity()));
+        List<SeatMapSectorResponse> sectorResponses = sectors.stream()
+                .map(SeatMapSectorResponse::from)
+                .toList();
+        List<SeatMapSeatResponse> seatResponses = seatRepository.findByEventId(id).stream()
+                .map(seat -> SeatMapSeatResponse.from(seat, sectorsById.get(seat.getSectorId())))
+                .toList();
+        return new SeatMapResponse(id, sectorResponses, seatResponses);
     }
 
     @PostMapping("/{id}/reservations")

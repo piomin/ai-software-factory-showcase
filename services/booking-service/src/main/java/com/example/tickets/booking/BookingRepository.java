@@ -36,6 +36,13 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByEventId(long eventId);
 
     /**
+     * Every booking owned by one customer, newest first (req 4.2). Rows written before issue #135
+     * have a NULL owner: SQL comparison {@code customer_id = ?} never matches NULL, so a legacy
+     * booking never shows up in any customer's list.
+     */
+    List<Booking> findByCustomerIdOrderByCreatedAtDesc(Long customerId);
+
+    /**
      * Same rows as {@link #findByEventId(long)} but pessimistically locked, the bulk counterpart of
      * {@link #findByIdForUpdate(long)}. Needs an active transaction and is not used by the
      * cancellation sweep, which locks one booking at a time inside its own transaction - locking the
