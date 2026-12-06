@@ -2,6 +2,7 @@ package com.example.tickets.event;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -717,12 +718,24 @@ class EventManagementControllerTest {
         verify(eventRepository, never()).save(any(Event.class));
     }
 
+    /**
+     * Makes the mocked repositories behave like JPA for a create: the event and its default sector
+     * come back with an id, and saving the seats hands back what it was given (issue #175 - creating
+     * an event now writes its default seating plan in the same transaction).
+     */
     private void stubSaveWithId(long id) {
         when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
             Event toSave = invocation.getArgument(0);
             toSave.setId(id);
             return toSave;
         });
+        when(sectorRepository.save(any(Sector.class))).thenAnswer(invocation -> {
+            Sector toSave = invocation.getArgument(0);
+            toSave.setId(900L);
+            return toSave;
+        });
+        when(seatRepository.saveAll(ArgumentMatchers.<Iterable<Seat>>any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     /** Makes {@code EVENT_ID} the caller's own event with the given status and start. */
