@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+
+import { router, setupUnauthorizedRedirect } from './router'
+import { resetAuth, useAuth } from './composables/useAuth'
+import { getProfile } from './api/auth'
+
+const TOKEN_KEY = 'auth.token'
+
+function mockUnauthorized(): void {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: false,
+    status: 401,
+    json: async () => ({ title: 'Unauthorized', detail: 'Token expired', status: 401 }),
+  } as Response)
+}
+
+function signOut(): void {
+  sessionStorage.clear()
+  resetAuth()
+  setupUnauthorizedRedirect()
+}
+
+function signIn(): void {
+  sessionStorage.clear()
+  sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
+  resetAuth()
+  setupUnauthorizedRedirect()
+}
+
+describe('router auth guard', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    signOut()
+    await router.replace('/')
+  })
+
+  it('lets a visitor reach public routes', async () => {
+    await router.replace('/login')
+
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.path).toBe('/login')
+  })
+
+  it('sends an unauthenticated visitor to /login with the redirect query set', async () => {
+    await router.push('/my-reservations')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/my-reservations')
+  })
+
+  it('keeps the full path (with query) as the redirect target', async () => {
+    await router.push('/bookings/42?tab=tickets')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/bookings/42?tab=tickets')
+  })
+
+  it('allows an authenticated user through to a protected route', async () => {
+    signIn()
+
+    await router.push('/profile')
+
+    expect(router.currentRoute.value.path).toBe('/profile')
+  })
+
+  it('returns a signed-in user on /login to the redirect target after login', async () => {
+    signIn()
+
+    await router.push('/login?redirect=/my-reservations')
+
+    expect(router.currentRoute.value.path).toBe('/my-reservations')
+  })
+
+  it('ignores an unsafe (protocol-relative) redirect target', async () => {
+    signIn()
+
+    await router.push('/login?redirect=//evil.example.com')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+  })
+
+  it('redirects to login remembering the page when a call returns 401 (6.4)', async () => {
+    signIn()
+    await router.push('/profile')
+    expect(router.currentRoute.value.path).toBe('/profile')
+
+    mockUnauthorized()
+    await expect(getProfile()).rejects.toThrow('Token expired')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/profile')
+    expect(useAuth().token.value).toBeNull()
+  })
+})
