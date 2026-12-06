@@ -13,20 +13,39 @@
  * Error carrying the RFC 9457 Problem Details returned by the services. `message` is the
  * human-readable text to show the user: the server `detail` when the response is a parseable
  * 4xx, or the availability message for 5xx, unparseable bodies and network failures (N3).
- * `status` is the HTTP status, or 0 when no response was received at all.
+ * `status` is the HTTP status, or 0 when no response was received at all. `unavailableSeats`
+ * carries the seats a 409 seat-conflict problem lists under its `unavailableSeats` property so
+ * callers can drop them from the selection; it is empty for every other error.
  */
 export class ApiError extends Error {
   readonly title: string
   readonly detail: string
   readonly status: number
+  readonly unavailableSeats: UnavailableSeat[]
 
-  constructor(message: string, title: string, detail: string, status: number) {
+  constructor(
+    message: string,
+    title: string,
+    detail: string,
+    status: number,
+    unavailableSeats: UnavailableSeat[] = [],
+  ) {
     super(message)
     this.name = 'ApiError'
     this.title = title
     this.detail = detail
     this.status = status
+    this.unavailableSeats = unavailableSeats
   }
+}
+
+/** A seat the service refused to hold, as the 409 Problem Details reports it (#156). */
+export interface UnavailableSeat {
+  id: number
+  sectorName: string
+  row: string
+  number: number
+  status: string
 }
 
 /** Fallback shown when a module does not pass its own {@link RequestOptions.unavailableMessage}. */
@@ -46,6 +65,7 @@ export interface RequestOptions extends RequestInit {
 interface ProblemDetails {
   title: string
   detail: string
+  unavailableSeats: UnavailableSeat[]
 }
 
 let authContext: AuthContext | null = null
@@ -95,7 +115,7 @@ async function execute(path: string, options: RequestOptions): Promise<Response>
   if (response.status >= 500 || problem === null) {
     throw unavailable(response.status, unavailableMessage)
   }
-  throw new ApiError(problem.detail, problem.title, problem.detail, response.status)
+  throw new ApiError(problem.detail, problem.title, problem.detail, response.status, problem.unavailableSeats)
 }
 
 function withAuthorization(init: RequestInit, token: string | null): RequestInit {
@@ -119,10 +139,43 @@ async function readProblem(response: Response): Promise<ProblemDetails | null> {
       return null
     }
     const title = typeof problem.title === 'string' ? problem.title : 'Error'
-    return { title, detail }
+    return { title, detail, unavailableSeats: readUnavailableSeats(problem.unavailableSeats) }
   } catch {
     return null
   }
+}
+
+/**
+ * Narrows the optional `unavailableSeats` array of a problem body from unknown into
+ * {@link UnavailableSeat}s, skipping entries whose shape does not match.
+ */
+function readUnavailableSeats(value: unknown): UnavailableSeat[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  const seats: UnavailableSeat[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue
+    }
+    const seat = entry as Record<string, unknown>
+    if (
+      typeof seat.id === 'number' &&
+      typeof seat.sectorName === 'string' &&
+      typeof seat.row === 'string' &&
+      typeof seat.number === 'number' &&
+      typeof seat.status === 'string'
+    ) {
+      seats.push({
+        id: seat.id,
+        sectorName: seat.sectorName,
+        row: seat.row,
+        number: seat.number,
+        status: seat.status,
+      })
+    }
+  }
+  return seats
 }
 
 function unavailable(status: number, unavailableMessage?: string): ApiError {

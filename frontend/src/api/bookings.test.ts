@@ -4,6 +4,7 @@ import {
   ApiError,
   cancelBooking,
   createBooking,
+  createBookingWithSeats,
   fetchBooking,
   fetchMyBookings,
   payBooking,
@@ -157,6 +158,80 @@ describe('bookings api client', () => {
       const { path, init } = lastRequest()
       expect(path).toBe('/api/bookings/42/cancel')
       expect(init.method).toBe('POST')
+    })
+  })
+
+  describe('createBookingWithSeats', () => {
+    const seatBooking: Booking = {
+      ...pendingBooking,
+      seats: [
+        { seatId: 10, sectorName: 'Standard', row: 'A', number: 1, price: 50 },
+        { seatId: 11, sectorName: 'Standard', row: 'A', number: 2, price: 50 },
+      ],
+    }
+
+    it('posts the event id and the selected seat ids and returns the booking with its seats', async () => {
+      mockResponse(201, seatBooking)
+
+      const result = await createBookingWithSeats(7, 'Ada Lovelace', [10, 11])
+
+      expect(result).toEqual(seatBooking)
+      expect(result.seats).toEqual([
+        { seatId: 10, sectorName: 'Standard', row: 'A', number: 1, price: 50 },
+        { seatId: 11, sectorName: 'Standard', row: 'A', number: 2, price: 50 },
+      ])
+      const { path, init } = lastRequest()
+      expect(path).toBe('/api/bookings')
+      expect(init.method).toBe('POST')
+      expect(init.body).toBe(JSON.stringify({ eventId: 7, seats: [10, 11] }))
+    })
+
+    it('never sends a customerName key: the gateway injects the verified identity', async () => {
+      mockResponse(201, seatBooking)
+
+      await createBookingWithSeats(7, 'Ada Lovelace', [10, 11])
+
+      const body = JSON.parse(String(lastRequest().init.body)) as Record<string, unknown>
+      expect(Object.keys(body).sort()).toEqual(['eventId', 'seats'])
+      expect(body).not.toHaveProperty('customerName')
+    })
+
+    it('exposes the server detail and the unavailable seat ids of a 409 seat conflict', async () => {
+      mockResponse(409, {
+        title: 'Conflict',
+        detail: 'seat 11 (Standard A2) is SOLD',
+        status: 409,
+        unavailableSeats: [
+          { id: 11, sectorName: 'Standard', row: 'A', number: 2, status: 'SOLD' },
+          { id: 22, sectorName: 'VIP', row: 'B', number: 3, status: 'HELD' },
+        ],
+      })
+
+      const error = await expectRejection(createBookingWithSeats(7, 'Ada Lovelace', [10, 11]))
+
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error.status).toBe(409)
+      expect(error.detail).toBe('seat 11 (Standard A2) is SOLD')
+      expect(error.unavailableSeats).toEqual([
+        { id: 11, sectorName: 'Standard', row: 'A', number: 2, status: 'SOLD' },
+        { id: 22, sectorName: 'VIP', row: 'B', number: 3, status: 'HELD' },
+      ])
+      expect(error.unavailableSeats.map((seat) => seat.id)).toEqual([11, 22])
+    })
+
+    it('maps a 503 seat booking to the unavailable message with no unavailable seats', async () => {
+      mockResponse(503, {
+        title: 'Service Unavailable',
+        detail: 'event-service is down',
+        status: 503,
+      })
+
+      const error = await expectRejection(createBookingWithSeats(7, 'Ada Lovelace', [10, 11]))
+
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error.message).toBe('Payments are temporarily unavailable')
+      expect(error.status).toBe(503)
+      expect(error.unavailableSeats).toEqual([])
     })
   })
 
