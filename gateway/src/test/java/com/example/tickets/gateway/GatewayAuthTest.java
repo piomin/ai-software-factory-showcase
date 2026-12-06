@@ -21,8 +21,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Gateway authentication (issue #118): public event and account endpoints stay open, everything
- * else needs a valid token signed with the shared secret, and the identity forwarded upstream
- * always comes from the token.
+ * else needs a valid token signed with the shared secret, and the identity forwarded upstream -
+ * {@code X-Customer-*} plus the {@code X-User-Id} / {@code X-User-Role} pair of issue #143 -
+ * always comes from the token and never from the client.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayAuthTest {
@@ -87,6 +88,15 @@ class GatewayAuthTest {
                 .expectStatus().isOk()
                 .expectBody(String.class)
                 .isEqualTo("event:/api/events/7");
+    }
+
+    @Test
+    void readsEventSeatMapWithoutToken() {
+        client.get().uri("/api/events/7/seats")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events/7/seats");
     }
 
     @Test
@@ -164,6 +174,15 @@ class GatewayAuthTest {
     }
 
     @Test
+    void rejectsOrganizerWriteWithoutToken() {
+        client.post().uri("/api/events/7/publish")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody()).contains("\"status\":401"));
+    }
+
+    @Test
     void rejectsAuthenticatedAccountEndpointWithoutToken() {
         client.get().uri("/api/accounts/me")
                 .exchange()
@@ -184,7 +203,18 @@ class GatewayAuthTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
-                .isEqualTo("booking:/api/bookings/1|customer=42|email=ada@example.com|name=Ada Lovelace");
+                .isEqualTo("booking:/api/bookings/1|customer=42|email=ada@example.com|name=Ada Lovelace|user=42");
+    }
+
+    @Test
+    void forwardsRoleClaimAsUserRoleHeader() {
+        client.get().uri("/api/bookings/1")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "ORGANIZER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("booking:/api/bookings/1|customer=42|email=ada@example.com|name=Ada Lovelace"
+                        + "|user=42|role=ORGANIZER");
     }
 
     @Test
@@ -194,7 +224,7 @@ class GatewayAuthTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
-                .isEqualTo("account:/api/accounts/me|customer=7|email=ada@example.com|name=Ada Lovelace");
+                .isEqualTo("account:/api/accounts/me|customer=7|email=ada@example.com|name=Ada Lovelace|user=7");
     }
 
     @Test
@@ -204,20 +234,26 @@ class GatewayAuthTest {
                 .header("X-Customer-Id", "999")
                 .header("X-Customer-Email", "spoofed@example.com")
                 .header("X-Customer-Name", "Mallory")
+                .header("X-User-Id", "hacker")
+                .header("X-User-Role", "ORGANIZER")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
                 .consumeWith(result -> assertThat(result.getResponseBody())
-                        .isEqualTo("booking:/api/bookings/1|customer=42|email=ada@example.com|name=Ada Lovelace")
+                        .isEqualTo("booking:/api/bookings/1|customer=42|email=ada@example.com|name=Ada Lovelace|user=42")
                         .doesNotContain("999")
                         .doesNotContain("spoofed")
-                        .doesNotContain("Mallory"));
+                        .doesNotContain("Mallory")
+                        .doesNotContain("hacker")
+                        .doesNotContain("ORGANIZER"));
     }
 
     @Test
     void doesNotForwardClientSuppliedIdentityHeadersOnPublicPaths() {
         client.get().uri("/api/events")
                 .header("X-Customer-Id", "999")
+                .header("X-User-Id", "hacker")
+                .header("X-User-Role", "ORGANIZER")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
@@ -228,13 +264,20 @@ class GatewayAuthTest {
     void bindsPublicPathsFromConfiguration() {
         assertThat(authProperties.publicPaths()).containsExactlyInAnyOrder(
                 "GET /api/events",
-                "GET /api/events/**",
+                "GET /api/events/{id:[0-9]+}",
+                "GET /api/events/{id:[0-9]+}/seats",
+                "/api/auth/**",
                 "POST /api/accounts/register",
                 "POST /api/accounts/login",
                 "/actuator/**");
     }
 
     private String bearerFor(String customerId) {
-        return "Bearer " + TestUpstreams.token(jwtSecret, customerId, Instant.now().plus(Duration.ofHours(1)));
+        return bearerFor(customerId, null);
+    }
+
+    private String bearerFor(String customerId, String role) {
+        return "Bearer " + TestUpstreams.token(jwtSecret, customerId, role,
+                Instant.now().plus(Duration.ofHours(1)));
     }
 }

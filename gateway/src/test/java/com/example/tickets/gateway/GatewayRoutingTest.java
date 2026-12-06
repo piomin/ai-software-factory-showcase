@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -16,16 +17,26 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Routing of the gateway: every service is reachable under its own path, the login endpoints of
+ * account-service are open, service-internal endpoints are not routed at all, and - since
+ * issue #143 - a protected call is only forwarded after the gateway verified the token itself and
+ * rewrote {@code X-User-Id} / {@code X-User-Role} from it.
+ */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingTest {
 
     private static final HttpServer EVENT_UPSTREAM;
     private static final HttpServer BOOKING_UPSTREAM;
+    private static final HttpServer ACCOUNT_UPSTREAM;
 
     static {
         try {
             EVENT_UPSTREAM = TestUpstreams.startUpstream("event");
             BOOKING_UPSTREAM = TestUpstreams.startUpstream("booking");
+            ACCOUNT_UPSTREAM = TestUpstreams.startUpstream("account");
         } catch (IOException e) {
             throw new IllegalStateException("Unable to start test upstreams", e);
         }
@@ -48,12 +59,14 @@ class GatewayRoutingTest {
     static void stopUpstreams() {
         EVENT_UPSTREAM.stop(0);
         BOOKING_UPSTREAM.stop(0);
+        ACCOUNT_UPSTREAM.stop(0);
     }
 
     @DynamicPropertySource
     static void upstreamUrls(DynamicPropertyRegistry registry) {
         registry.add("EVENT_SERVICE_URL", () -> TestUpstreams.url(EVENT_UPSTREAM));
         registry.add("BOOKING_SERVICE_URL", () -> TestUpstreams.url(BOOKING_UPSTREAM));
+        registry.add("ACCOUNT_SERVICE_URL", () -> TestUpstreams.url(ACCOUNT_UPSTREAM));
     }
 
     @Test
@@ -73,12 +86,32 @@ class GatewayRoutingTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
-                .isEqualTo("booking:/api/bookings/42|customer=42|email=ada@example.com|name=Ada Lovelace");
+                .isEqualTo("booking:/api/bookings/42|customer=42|email=ada@example.com|name=Ada Lovelace|user=42");
+    }
+
+    @Test
+    void routesAuthRequestsToAccountServiceWithoutToken() {
+        client.post().uri("/api/auth/login")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("account:/api/auth/login");
     }
 
     @Test
     void returnsNotFoundWhenNoRouteMatches() {
         client.get().uri("/api/unknown")
+                .exchange()
+                .expectStatus().isNotFound();
+    }
+
+    @Test
+    void doesNotRouteServiceInternalEndpoints() {
+        client.get().uri("/internal/reservations")
+                .exchange()
+                .expectStatus().isNotFound();
+        client.post().uri("/internal/reservations/cancel-event/1")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
                 .exchange()
                 .expectStatus().isNotFound();
     }
@@ -90,5 +123,95 @@ class GatewayRoutingTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.status").isEqualTo("UP");
+    }
+
+    @Test
+    void rejectsEventWriteWithoutTokenWithRfc9457Problem() {
+        client.post().uri("/api/events")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .contains("\"status\":401")
+                        .contains("\"title\":\"Unauthorized\""));
+    }
+
+    @Test
+    void rejectsEventWriteWithExpiredToken() {
+        String expired = TestUpstreams.token(jwtSecret, "42", "CUSTOMER", Instant.now().minus(Duration.ofMinutes(5)));
+        client.post().uri("/api/events")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + expired)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody()).contains("invalid or expired"));
+    }
+
+    @Test
+    void rejectsOrganizerPathWithoutToken() {
+        client.post().uri("/api/events/7/publish")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void rejectsOwnEventsListingWithoutToken() {
+        client.get().uri("/api/events/mine")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void forwardsCustomerTokenWithUserRoleOfCustomer() {
+        client.post().uri("/api/events")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events|customer=42|email=ada@example.com|name=Ada Lovelace"
+                        + "|user=42|role=CUSTOMER");
+    }
+
+    @Test
+    void forwardsOrganizerTokenWithUserRoleOfOrganizer() {
+        client.post().uri("/api/events/7/publish")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("7", "ORGANIZER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events/7/publish|customer=7|email=ada@example.com|name=Ada Lovelace"
+                        + "|user=7|role=ORGANIZER");
+    }
+
+    @Test
+    void replacesClientSuppliedUserIdWithTheTokenSubject() {
+        client.post().uri("/api/events")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .header("X-User-Id", "hacker")
+                .header("X-User-Role", "ORGANIZER")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .isEqualTo("event:/api/events|customer=42|email=ada@example.com|name=Ada Lovelace"
+                                + "|user=42|role=CUSTOMER")
+                        .doesNotContain("hacker"));
+    }
+
+    @Test
+    void stripsUserIdAndRoleHeadersOnPublicRoutes() {
+        client.get().uri("/api/events")
+                .header("X-User-Id", "hacker")
+                .header("X-User-Role", "ORGANIZER")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events");
+    }
+
+    private String bearerFor(String customerId, String role) {
+        return "Bearer " + TestUpstreams.token(jwtSecret, customerId, role, Instant.now().plus(Duration.ofHours(1)));
     }
 }
