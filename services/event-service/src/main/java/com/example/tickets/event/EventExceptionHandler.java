@@ -1,7 +1,10 @@
 package com.example.tickets.event;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -22,6 +25,8 @@ import java.util.Map;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice
 class EventExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(EventExceptionHandler.class);
 
     @ExceptionHandler(EventNotFoundException.class)
     ProblemDetail handleEventNotFoundException(EventNotFoundException ex) {
@@ -74,6 +79,41 @@ class EventExceptionHandler {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
         problemDetail.setTitle("Seat Hold Not Sellable");
         problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * A lifecycle action the status of the event does not allow. Both statuses travel as properties
+     * as well as inside {@code detail}, so an organizer client can branch on them instead of parsing
+     * the message (issue #163, req 3.3-3.6). Deleting an event has no resulting status, so
+     * {@code requestedStatus} is simply absent there.
+     */
+    @ExceptionHandler(IllegalEventTransitionException.class)
+    ProblemDetail handleIllegalEventTransitionException(IllegalEventTransitionException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Illegal Event Status Transition");
+        problemDetail.setDetail(ex.getMessage());
+        if (ex.getCurrentStatus() != null) {
+            problemDetail.setProperty("currentStatus", ex.getCurrentStatus().name());
+        }
+        if (ex.getRequestedStatus() != null) {
+            problemDetail.setProperty("requestedStatus", ex.getRequestedStatus().name());
+        }
+        return problemDetail;
+    }
+
+    /**
+     * A lost concurrent update: another request wrote the same row first - typically the second of
+     * two parallel publishes of one event - or the database refused to hand out the row lock in
+     * time. Both are a conflict the caller can retry after reloading, never a server error, and the
+     * internals of the data-access exception stay out of the response (issue #163, N6).
+     */
+    @ExceptionHandler(ConcurrencyFailureException.class)
+    ProblemDetail handleConcurrencyFailureException(ConcurrencyFailureException ex) {
+        log.debug("Rejected concurrent update: {}", ex.toString());
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Conflict");
+        problemDetail.setDetail("The event was changed by a concurrent request, please reload it and retry");
         return problemDetail;
     }
 

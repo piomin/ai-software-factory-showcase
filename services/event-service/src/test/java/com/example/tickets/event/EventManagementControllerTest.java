@@ -8,6 +8,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -16,7 +17,9 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -32,13 +35,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Organizer event creation through {@code POST /api/events} (issue #149, req 1.3/1.4, 2.1-2.4, 3.2):
+ * Organizer event creation through {@code POST /api/events} (issue #149, req 1.3/1.4, 2.1-2.4, 3.2)
+ * and publishing through {@code POST /api/events/{id}/publish} (issue #163, req 3.3-3.6, 4.3):
  * identity comes from the gateway headers only, the role guard answers 401/403 as Problem Details,
- * and every constraint violation names its field. The real {@link EventService} is imported so the
- * future-start check runs against a fixed clock; only the repositories are mocked.
+ * every constraint violation names its field, and a rejected status transition answers 409 naming
+ * both statuses. The real {@link EventService} and the real {@link EventStatusGuard} are imported so
+ * the future-start check and the transition table run against a fixed clock; only the repositories
+ * are mocked.
  */
 @WebMvcTest({EventManagementController.class, EventController.class})
-@Import({IdentityConfiguration.class, EventService.class})
+@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class})
 class EventManagementControllerTest {
 
     private static final String USER_ID_HEADER = "X-User-Id";
@@ -47,6 +53,11 @@ class EventManagementControllerTest {
     private static final String CUSTOMER = "CUSTOMER";
     private static final Instant FIXED_INSTANT = Instant.parse("2026-01-01T10:00:00Z");
     private static final ZoneId FIXED_ZONE = TimeConfiguration.EVENT_ZONE;
+    private static final long EVENT_ID = 11L;
+    private static final LocalDateTime FUTURE_START = LocalDateTime.of(2026, 5, 20, 19, 0);
+    private static final LocalDateTime PAST_START = LocalDateTime.of(2020, 5, 20, 19, 0);
+    /** The instant of the fixed clock below, as the service under test sees it in {@link #FIXED_ZONE}. */
+    private static final LocalDateTime FIXED_NOW = LocalDateTime.ofInstant(FIXED_INSTANT, FIXED_ZONE);
     private static final String VALID_BODY = """
             {
                 "name": "Rock Fest 2026",
@@ -196,7 +207,7 @@ class EventManagementControllerTest {
                 .andExpect(jsonPath("$.title").value("Forbidden"))
                 .andExpect(jsonPath("$.requiredRole").value(ORGANIZER));
 
-        verify(eventRepository, never()).save(any(Event.class));
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
     }
 
     @Test
@@ -272,6 +283,149 @@ class EventManagementControllerTest {
                 .andExpect(jsonPath("$").isArray());
     }
 
+    @Test
+    void publish_draftWithFutureDate_returns200WithPublishedManagementDto() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        stubPublishWrite();
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.id").value(EVENT_ID))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"))
+                .andExpect(jsonPath("$.ownerId").value(7))
+                .andExpect(jsonPath("$.name").value("Rock Fest 2026"))
+                .andExpect(jsonPath("$.startsAt").value("2026-05-20T19:00:00"))
+                .andExpect(jsonPath("$.capacity").value(100))
+                .andExpect(jsonPath("$.availableTickets").value(100))
+                .andExpect(jsonPath("$.soldTickets").value(0))
+                .andExpect(jsonPath("$.cancellationPending").value(false));
+
+        assertThat(capturedPublishedEvent().getStatus()).isEqualTo(EventStatus.PUBLISHED);
+    }
+
+    @Test
+    void publish_draftStartingInThePast_returns400NamingStartsAtAndSavesNothing() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, PAST_START));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.errors.startsAt").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("startsAt")))
+                .andExpect(jsonPath("$.detail").value(containsString("event date must be in the future")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_draftStartingExactlyNow_returns400NamingStartsAt() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FIXED_NOW));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.startsAt").exists());
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_alreadyPublishedEvent_returns409NamingBothStatusesAndSavesNothing() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.PUBLISHED, FUTURE_START));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Illegal Event Status Transition"))
+                .andExpect(jsonPath("$.currentStatus").value("PUBLISHED"))
+                .andExpect(jsonPath("$.requestedStatus").value("PUBLISHED"))
+                .andExpect(jsonPath("$.detail").value(containsString("PUBLISH")))
+                .andExpect(jsonPath("$.detail").value(containsString("status PUBLISHED")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_cancelledEvent_returns409NamingCurrentAndRequestedStatus() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.CANCELLED, FUTURE_START));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.currentStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.requestedStatus").value("PUBLISHED"))
+                .andExpect(jsonPath("$.detail").value(containsString("status CANCELLED")))
+                .andExpect(jsonPath("$.detail").value(containsString("to PUBLISHED")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_finishedEvent_returns409NamingCurrentAndRequestedStatus() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.FINISHED, FUTURE_START));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.currentStatus").value("FINISHED"))
+                .andExpect(jsonPath("$.requestedStatus").value("PUBLISHED"));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_foreignEvent_returns404AndSavesNothing() throws Exception {
+        // A foreign owner, a seeded row without an owner and an unknown id all make the owner-scoped
+        // lookup empty, so the caller cannot tell them apart (issue #158, req 4.3).
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"))
+                .andExpect(jsonPath("$.detail").value("Event not found for id: " + EVENT_ID));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_lostOptimisticLockingRace_returns409() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        when(eventRepository.saveAndFlush(any(Event.class))).thenThrow(
+                new ObjectOptimisticLockingFailureException(Event.class, EVENT_ID));
+
+        mockMvc.perform(publishAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Conflict"))
+                .andExpect(jsonPath("$.detail").value(containsString("concurrent request")));
+    }
+
+    @Test
+    void publish_customerRole_returns403AndTouchesNoEvent() throws Exception {
+        mockMvc.perform(post("/api/events/" + EVENT_ID + "/publish")
+                        .header(USER_ID_HEADER, "7")
+                        .header(USER_ROLE_HEADER, CUSTOMER))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Forbidden"))
+                .andExpect(jsonPath("$.requiredRole").value(ORGANIZER));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void publish_missingIdentityHeader_returns401AndTouchesNoEvent() throws Exception {
+        mockMvc.perform(post("/api/events/" + EVENT_ID + "/publish"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Unauthorized"));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
     private void assertFieldRejected(String requestBody, String field) throws Exception {
         stubSaveWithId(10L);
 
@@ -292,6 +446,44 @@ class EventManagementControllerTest {
             toSave.setId(id);
             return toSave;
         });
+    }
+
+    /** Makes {@code EVENT_ID} the caller's own event with the given status and start. */
+    private void stubOwnedEvent(Event event) {
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.of(event));
+    }
+
+    /** Lets the write of the publish return the very instance it was handed. */
+    private void stubPublishWrite() {
+        when(eventRepository.saveAndFlush(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    private Event capturedPublishedEvent() {
+        ArgumentCaptor<Event> captor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).saveAndFlush(captor.capture());
+        return captor.getValue();
+    }
+
+    private Event ownedEvent(EventStatus status, LocalDateTime startsAt) {
+        Event event = new Event();
+        event.setId(EVENT_ID);
+        event.setName("Rock Fest 2026");
+        event.setVenue("Main Stadium");
+        event.setCity("Warsaw");
+        event.setPrice(new BigDecimal("149.99"));
+        event.setStartsAt(startsAt);
+        event.setStatus(status);
+        event.setOwnerId(7L);
+        event.setAvailableTickets(100);
+        event.setSoldTickets(0);
+        event.setCancellationPending(false);
+        return event;
+    }
+
+    private MockHttpServletRequestBuilder publishAsOrganizer() {
+        return post("/api/events/" + EVENT_ID + "/publish")
+                .header(USER_ID_HEADER, "7")
+                .header(USER_ROLE_HEADER, ORGANIZER);
     }
 
     private Event capturedSavedEvent() {
