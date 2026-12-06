@@ -27,14 +27,14 @@ class EventOrganizerFieldsPersistenceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void freshBuild_appliesAllMigrationsUpToV5() {
+    void freshBuild_appliesAllMigrationsUpToV7() {
         List<String> applied = entityManager
                 .createNativeQuery(
                         "SELECT \"version\" FROM \"flyway_schema_history\" "
                                 + "WHERE \"success\" = TRUE ORDER BY \"installed_rank\"")
                 .getResultList();
 
-        assertThat(applied).contains("1", "2", "3", "4", "5");
+        assertThat(applied).contains("1", "2", "3", "4", "5", "6", "7");
     }
 
     @Test

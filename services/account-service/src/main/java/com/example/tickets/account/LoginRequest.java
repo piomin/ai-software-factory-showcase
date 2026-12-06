@@ -4,10 +4,11 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * Login payload. The password is validated only, never echoed: toString is overridden so an
- * accidental log statement cannot leak it.
+ * Login payload (issue #113). Like {@link RegisterRequest} the password is validated only and
+ * masked in toString so an accidental log statement cannot leak it (N1).
  */
-public record LoginRequest(@Email @NotBlank String email, @NotBlank String password) {
+public record LoginRequest(@Email @NotBlank String email,
+                           @NotBlank String password) {
 
     @Override
     public String toString() {

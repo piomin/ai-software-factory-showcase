@@ -47,12 +47,35 @@ class OpenApiContractTest {
     }
 
     @Test
-    void apiDocs_listsLoginEndpointWithItsRequestAndResponseTypes() throws Exception {
+    void apiDocs_listsLoginAndLogoutEndpointsWithTheirDtos() throws Exception {
         String body = apiDocs();
 
-        assertThat(body).contains("/api/auth/login");
+        assertThat(body).contains("/api/accounts/login");
+        assertThat(body).contains("/api/accounts/logout");
         assertThat(body).contains("LoginRequest");
-        assertThat(body).contains("LoginResponse");
+        assertThat(body).contains("TokenResponse");
+        assertThat(body).contains("expiresInSeconds");
+        // Logout is documented as client-side token disposal (stateless no-op).
+        assertThat(body).contains("client-side");
+    }
+
+    @Test
+    void apiDocs_documentsRetryAfterHeaderOnLoginUnauthorizedResponse() throws Exception {
+        assertThat(apiDocs()).contains("Retry-After");
+    }
+
+    @Test
+    void apiDocs_listsProfileEndpointsWithTheirDtos() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/accounts/me");
+        assertThat(body).contains("/api/accounts/me/password");
+        assertThat(body).contains("ProfileResponse");
+        assertThat(body).contains("UpdateDisplayNameRequest");
+        assertThat(body).contains("ChangePasswordRequest");
+        // The gateway forwards the authenticated identity in this header; the contract must say so.
+        assertThat(body).contains("X-Customer-Id");
+        assertThat(body).contains("displayName");
     }
 
     @Test

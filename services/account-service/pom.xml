@@ -18,6 +18,9 @@
         <!-- springdoc is not managed by the Spring Boot BOM; 3.2.0 is the release built
              against Spring Boot 4.1.2 (matches this module's spring-boot.version). -->
         <springdoc-openapi.version>3.2.0</springdoc-openapi.version>
+        <!-- jjwt is not managed by the Spring Boot BOM either; 0.13.0 is the current release line
+             (io.jsonwebtoken:jjwt-api / jjwt-impl / jjwt-jackson). -->
+        <jjwt.version>0.13.0</jjwt.version>
     </properties>
 
     <dependencies>
@@ -52,11 +55,24 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
-        <!-- HS256 JWT signing (Nimbus is pulled in transitively). Version managed by the Spring
-             Security BOM; like spring-security-crypto it adds no filter chain to this service. -->
+        <!-- JWT issuing/verification only (issue #113); jjwt-impl and the Jackson serializer are
+             runtime concerns, the code compiles against jjwt-api alone. -->
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-oauth2-jose</artifactId>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>org.springdoc</groupId>

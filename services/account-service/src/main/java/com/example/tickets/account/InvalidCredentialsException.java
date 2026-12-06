@@ -1,13 +1,14 @@
 package com.example.tickets.account;
 
 /**
- * Raised when the e-mail is not a configured account or the password does not match. The message is
- * deliberately identical for both cases and mentions neither value, so the 401 response cannot be
- * used to discover which accounts exist.
+ * Raised for an unknown e-mail and for a wrong password alike (req 2.3): one type, one message and
+ * one handler make the two 401 responses byte-identical, so login cannot be used to enumerate
+ * accounts. The message is the client-facing Problem Details detail and never contains the
+ * submitted e-mail or password.
  */
 public class InvalidCredentialsException extends RuntimeException {
 
     public InvalidCredentialsException() {
-        super("The e-mail or password is incorrect");
+        super("E-mail address or password is incorrect");
     }
 }
