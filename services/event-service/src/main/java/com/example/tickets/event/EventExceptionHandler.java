@@ -20,6 +20,19 @@ class EventExceptionHandler {
         return problemDetail;
     }
 
+    /**
+     * A reservation for an event that is not on sale. 415 is used instead of 409 so the only
+     * conflict booking-service ever sees stays the "sold out" one; the status is not about the
+     * request body at all, it is only chosen to be unambiguous for that internal caller.
+     */
+    @ExceptionHandler(EventNotReservableException.class)
+    ProblemDetail handleEventNotReservableException(EventNotReservableException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE.value());
+        problemDetail.setTitle("Event Not Reservable");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     @ExceptionHandler(NotEnoughTicketsException.class)
     ProblemDetail handleNotEnoughTicketsException(NotEnoughTicketsException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(ex.getStatusCode().value());

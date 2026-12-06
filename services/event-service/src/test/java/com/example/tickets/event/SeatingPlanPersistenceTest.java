@@ -8,6 +8,7 @@ import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -15,6 +16,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
 class SeatingPlanPersistenceTest {
+
+    private static final Set<String> SEEDED_EVENT_NAMES =
+            Set.of("Rock Fest 2025", "Jazz Evening", "Classical Symphony");
 
     @Autowired
     private EventRepository eventRepository;
@@ -27,7 +31,7 @@ class SeatingPlanPersistenceTest {
 
     @Test
     void everyMigratedEventHasOneStandardSectorPricedWithTheEvent() {
-        List<Event> events = eventRepository.findAll();
+        List<Event> events = eventsSeededBeforeV6();
 
         assertThat(events).as("events seeded by V2").hasSize(3);
         assertThat(events).allSatisfy(event -> assertThat(sectorRepository.findByEventId(event.getId()))
@@ -41,7 +45,7 @@ class SeatingPlanPersistenceTest {
 
     @Test
     void freeSeatCountMatchesAvailableTicketsOfEveryMigratedEvent() {
-        assertThat(eventRepository.findAll()).allSatisfy(event -> {
+        assertThat(eventsSeededBeforeV6()).allSatisfy(event -> {
             assertThat(event.getAvailableTickets()).isGreaterThan(0);
             assertThat(seatRepository.countByEventIdAndStatus(event.getId(), SeatStatus.FREE))
                     .isEqualTo(event.getAvailableTickets());
@@ -92,6 +96,17 @@ class SeatingPlanPersistenceTest {
         assertThatThrownBy(() -> seatRepository.saveAndFlush(new Seat(event.getId(), sector, "CT", 1)))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("UK_SEATS_EVENT_SECTOR_ROW_NUMBER");
+    }
+
+    /**
+     * The rows V6 generated default plans for. The public catalogue fixtures inserted by V8 arrive
+     * after that migration and are not bookable, so they deliberately have no plan.
+     */
+    private List<Event> eventsSeededBeforeV6() {
+        return eventRepository.findAll()
+                .stream()
+                .filter(event -> SEEDED_EVENT_NAMES.contains(event.getName()))
+                .toList();
     }
 
     private Event eventByName(String name) {
