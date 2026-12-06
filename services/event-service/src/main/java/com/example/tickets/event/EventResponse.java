@@ -10,13 +10,13 @@ public record EventResponse(Long id,
                             int availableTickets,
                             BigDecimal price) {
 
-    static EventResponse from(Event event) {
+    static EventResponse from(Event event, int availableTickets) {
         return new EventResponse(
                 event.getId(),
                 event.getName(),
                 event.getVenue(),
                 event.getDate(),
-                event.getAvailableTickets(),
+                availableTickets,
                 event.getPrice());
     }
 }

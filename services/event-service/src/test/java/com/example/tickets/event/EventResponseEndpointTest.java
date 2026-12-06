@@ -31,6 +31,9 @@ class EventResponseEndpointTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SeatRepository seatRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -84,6 +87,45 @@ class EventResponseEndpointTest {
                 .andExpect(jsonPath("$.date").value("2025-07-20"))
                 .andExpect(jsonPath("$.availableTickets").value(200))
                 .andExpect(jsonPath("$.price").exists());
+    }
+
+    @Test
+    void listEvents_reportsDerivedFreeSeatCountWhenEventHasSeats() throws Exception {
+        when(eventRepository.findAll()).thenReturn(List.of(
+                new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 5000, new BigDecimal("50.00"))
+        ));
+        when(seatRepository.countAvailabilityByEventIds(List.of(1L), SeatStatus.FREE))
+                .thenReturn(List.of(new SeatAvailability(1L, 5000L, 4800L)));
+
+        mockMvc.perform(get("/api/events"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].availableTickets").value(4800));
+    }
+
+    @Test
+    void getEvent_reportsDerivedFreeSeatCountWhenEventHasSeats() throws Exception {
+        when(eventRepository.findById(2L)).thenReturn(Optional.of(
+                new Event(2L, "Jazz Evening", "Blue Note Club", LocalDate.of(2025, 7, 20), 200, new BigDecimal("120.00"))
+        ));
+        when(seatRepository.countAvailabilityByEventId(2L, SeatStatus.FREE))
+                .thenReturn(Optional.of(new SeatAvailability(2L, 200L, 150L)));
+
+        mockMvc.perform(get("/api/events/2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableTickets").value(150));
+    }
+
+    @Test
+    void getEvent_noSeatPlan_fallsBackToStoredCounter() throws Exception {
+        when(eventRepository.findById(3L)).thenReturn(Optional.of(
+                new Event(3L, "Classical Symphony", "Concert Hall", LocalDate.of(2025, 8, 10), 800, new BigDecimal("75.50"))
+        ));
+        when(seatRepository.countAvailabilityByEventId(3L, SeatStatus.FREE))
+                .thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/events/3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableTickets").value(800));
     }
 
     @Test
