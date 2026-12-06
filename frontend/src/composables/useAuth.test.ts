@@ -163,6 +163,34 @@ describe('useAuth', () => {
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
   })
 
+  it('publishes a profile pushed by a view into the state and sessionStorage', () => {
+    const renamed: Profile = { email: 'ada@example.com', displayName: 'Ada L.' }
+
+    useAuth().setProfile(renamed)
+
+    expect(useAuth().profile.value).toEqual(renamed)
+    expect(sessionStorage.getItem(PROFILE_KEY)).toBe(JSON.stringify(renamed))
+  })
+
+  it('ignores a malformed profile instead of corrupting the session', () => {
+    useAuth().setProfile(profile)
+
+    useAuth().setProfile({ email: 42, displayName: 'Ada L.' } as unknown as Profile)
+    useAuth().setProfile('not-a-profile' as unknown as Profile)
+
+    expect(useAuth().profile.value).toEqual(profile)
+    expect(sessionStorage.getItem(PROFILE_KEY)).toBe(JSON.stringify(profile))
+  })
+
+  it('forgets the profile when setProfile is called with null', () => {
+    useAuth().setProfile(profile)
+
+    useAuth().setProfile(null)
+
+    expect(useAuth().profile.value).toBeNull()
+    expect(sessionStorage.getItem(PROFILE_KEY)).toBeNull()
+  })
+
   it('clears the token and notifies when any call answers 401', async () => {
     const onUnauthorized = vi.fn()
     useAuth().setOnUnauthorized(onUnauthorized)
