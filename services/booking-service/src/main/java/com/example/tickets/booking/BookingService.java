@@ -10,8 +10,9 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Cancels a reservation and returns its tickets to the event service (req 4.1-4.3). A pending
- * reservation releases tickets and moves straight to CANCELLED with no money moved; a confirmed
+ * Cancels a reservation and returns it to the event service (req 4.1-4.3, 5.2): the booked seats of
+ * a seat reservation are released by their hold, the ticket count of a legacy one by the counter. A
+ * pending reservation releases and moves straight to CANCELLED with no money moved; a confirmed
  * reservation additionally refunds its SUCCESS payment in full by flipping the internal Payment
  * record to REFUNDED (same amount/currency, no external gateway). The whole flow runs inside a
  * pessimistically-locked transaction so concurrent cancels on the same booking serialize and a
@@ -28,13 +29,13 @@ class BookingService {
 
     private final BookingRepository bookingRepository;
     private final PaymentRepository paymentRepository;
-    private final EventServiceClient eventServiceClient;
+    private final SeatHoldCoordinator seatHoldCoordinator;
 
     BookingService(BookingRepository bookingRepository, PaymentRepository paymentRepository,
-                   EventServiceClient eventServiceClient) {
+                   SeatHoldCoordinator seatHoldCoordinator) {
         this.bookingRepository = bookingRepository;
         this.paymentRepository = paymentRepository;
-        this.eventServiceClient = eventServiceClient;
+        this.seatHoldCoordinator = seatHoldCoordinator;
     }
 
     /**
@@ -68,7 +69,7 @@ class BookingService {
             case CANCELLED -> throw new PaymentConflictException("reservation is already cancelled");
             case EXPIRED -> throw new PaymentConflictException("reservation is expired");
             case PENDING_PAYMENT -> {
-                releaseTickets(booking);
+                releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Cancelled pending bookingId={} (no refund)", bookingId);
             }
@@ -84,12 +85,12 @@ class BookingService {
             case ALREADY_REFUNDED -> throw new PaymentConflictException("payment already refunded");
             case NO_PAYMENT -> {
                 // Legacy confirmed reservation (Assumption 4): no payment record, release and cancel only.
-                releaseTickets(booking);
+                releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Cancelled legacy confirmed bookingId={} (no payment record)", bookingId);
             }
             case REFUNDED -> {
-                releaseTickets(booking);
+                releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Refunded bookingId={} amount={} (full refund)", bookingId, refund.amount());
             }
@@ -167,7 +168,7 @@ class BookingService {
             case CANCELLED -> EventSweepOutcome.ALREADY_CANCELLED;
             case EXPIRED -> EventSweepOutcome.SKIPPED_EXPIRED;
             case PENDING_PAYMENT -> {
-                releaseTickets(booking);
+                releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Event sweep cancelled pending bookingId={} (no refund)", bookingId);
                 yield EventSweepOutcome.CANCELLED_PENDING;
@@ -189,7 +190,7 @@ class BookingService {
                     + "no further refund is possible and manual correction is required", bookingId, refund.amount());
             return EventSweepOutcome.SKIPPED_ALREADY_REFUNDED;
         }
-        releaseTickets(booking);
+        releaseReservation(booking);
         booking.setStatus(Booking.Status.CANCELLED);
         if (refund.outcome() == RefundOutcome.REFUNDED) {
             log.info("Event sweep refunded bookingId={} amount={} (full refund)", bookingId, refund.amount());
@@ -199,7 +200,13 @@ class BookingService {
         return EventSweepOutcome.CANCELLED_LEGACY;
     }
 
-    private void releaseTickets(Booking booking) {
-        eventServiceClient.releaseTickets(booking.getEventId(), booking.getTickets());
+    /**
+     * Returns the reservation to event-service before the status is flipped: by the seat hold the
+     * booking carries when it has one, by the ticket counter for a legacy booking (req 5.2). A
+     * failing call aborts the transaction, so the booking keeps its old status and a retry can
+     * finish it - seats are never released twice for one booking.
+     */
+    private void releaseReservation(Booking booking) {
+        seatHoldCoordinator.release(booking);
     }
 }

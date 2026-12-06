@@ -9,12 +9,12 @@ import java.util.List;
 /**
  * Cancels and refunds every reservation of one event when event-service finishes it
  * (req 5.2-5.5, N2). Internal service-to-service work: no end-user token is involved and no
- * identity header is trusted; tickets always go back through
- * {@link EventServiceClient#releaseTickets(long, int)} - this service never reads event-service
- * tables.
+ * identity header is trusted; what a booking holds goes back through {@link SeatHoldCoordinator} -
+ * the seat hold of a seat reservation, the ticket counter of a legacy one - so this service never
+ * reads event-service tables.
  *
  * <p>Each booking is processed by {@link BookingService#cancelForEventSweep(long)} in its own
- * transaction, so a single failure (typically a ticket release the event service cannot answer)
+ * transaction, so a single failure (typically a release the event service cannot answer)
  * neither rolls back the bookings already handled nor stops the sweep: the response is
  * {@code complete = false} and event-service records "refunds in progress" and retries (N3). The
  * sweep is idempotent, so a retry only does the work that is still outstanding (req 5.5).
@@ -25,11 +25,12 @@ import java.util.List;
  * handled, and the whole event is queried again at the end; anything still active is logged and
  * reported through {@code complete = false} so the caller retries and picks the booking up.
  *
- * <p>Known limitation shared with the user-facing cancel and the expiry job: the tickets of a
- * booking are released before its transaction commits, so a commit that fails right after a
- * successful release leaves the booking active and a retry releases a second time. Refunds cannot
- * duplicate because the payment row decides them; making the release idempotent per reservation is
- * a follow-up on the event-service side.
+ * <p>Known limitation shared with the user-facing cancel and the expiry job: a reservation is
+ * released before its transaction commits, so a commit that fails right after a successful release
+ * leaves the booking active and a retry releases a second time. For a seat hold that retry is
+ * harmless - event-service frees the seats of a hold that is already released without changing a
+ * row (#156) - it only remains a risk for the ticket counter of a legacy booking. Refunds cannot
+ * duplicate because the payment row decides them.
  */
 @Service
 class EventCancellationService {

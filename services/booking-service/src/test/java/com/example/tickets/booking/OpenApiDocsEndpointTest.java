@@ -62,8 +62,9 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
         // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id
-        // endpoints (#142); 1.3.0: booked seats and hold reference on bookings (#150).
-        assertThat(body).contains("\"version\":\"1.3.0\"");
+        // endpoints (#142); 1.3.0: booked seats and hold reference on bookings (#150); 1.4.0: the
+        // 409 of a refused seat hold names the unavailable seats (#156).
+        assertThat(body).contains("\"version\":\"1.4.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
@@ -123,6 +124,19 @@ class OpenApiDocsEndpointTest {
                 .contains("\"seats\"").contains("\"holdReference\"");
         assertThat(requiredOf(body, "BookingRequest")).doesNotContain("tickets").doesNotContain("seats");
         assertThat(operation(body, "/api/bookings", "post").toString()).contains("400");
+    }
+
+    /**
+     * The contract must tell the frontend where the refused seats of a seat booking appear (#156,
+     * req 4.2/6.4): a 409 whose Problem Details carry them under {@code unavailableSeats}.
+     */
+    @Test
+    void apiDocs_documentsUnavailableSeatsOnThe409OfASeatBooking() throws Exception {
+        String body = apiDocs();
+
+        assertThat(operation(body, "/api/bookings", "post").toString())
+                .contains("409")
+                .contains("unavailableSeats");
     }
 
     /** Raw JSON of one path+method operation, empty string when it is not in the document. */

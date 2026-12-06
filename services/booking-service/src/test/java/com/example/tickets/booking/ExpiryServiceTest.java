@@ -17,6 +17,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -41,13 +43,17 @@ class ExpiryServiceTest {
     @Mock
     private EventServiceClient eventServiceClient;
 
+    @Mock
+    private BookingSeatRepository bookingSeatRepository;
+
     private final Clock clock = Clock.fixed(Instant.parse("2026-01-01T10:00:00Z"), ZoneOffset.UTC);
 
     private ExpiryService expiryService;
 
     @BeforeEach
     void setUp() {
-        expiryService = new ExpiryService(bookingRepository, eventServiceClient, clock);
+        expiryService = new ExpiryService(bookingRepository,
+                new SeatHoldCoordinator(bookingSeatRepository, eventServiceClient), clock);
     }
 
     private void dataset(Booking... bookings) {
@@ -62,9 +68,18 @@ class ExpiryServiceTest {
         });
     }
 
+    private static final String HOLD_ID = "hold-4c2a";
+
     private Booking booking(long id, Booking.Status status, LocalDateTime expiresAt) {
         return new Booking(id, 500L, "Customer", 2, status,
                 new BigDecimal("30.00"), NOW.minusMinutes(20), expiresAt);
+    }
+
+    /** The seat rows of a seat-based booking, i.e. the ones that carry a hold reference. */
+    private void withSeatHold(long bookingId) {
+        when(bookingSeatRepository.findByBookingIdOrderByIdAsc(bookingId)).thenReturn(List.of(
+                new BookingSeat(11L, bookingId, 901L, "Parterre", "A", 1, new BigDecimal("15.00"), HOLD_ID),
+                new BookingSeat(12L, bookingId, 902L, "Parterre", "A", 2, new BigDecimal("15.00"), HOLD_ID)));
     }
 
     @Test
@@ -83,6 +98,48 @@ class ExpiryServiceTest {
         assertThat(saved.getValue().getId()).isEqualTo(1L);
         assertThat(saved.getValue().getStatus()).isEqualTo(Booking.Status.EXPIRED);
         assertThat(expired.getStatus()).isEqualTo(Booking.Status.EXPIRED);
+    }
+
+    /**
+     * Positive case (req 5.2): an overdue seat reservation releases the seats it holds by their hold
+     * reference before the booking is saved as EXPIRED, and never touches the ticket counter.
+     */
+    @Test
+    void pendingSeatBookingPastWindow_releasesSeatHoldThenSavesExpired() {
+        Booking overdue = booking(5L, Booking.Status.PENDING_PAYMENT, NOW.minusMinutes(1));
+        dataset(overdue);
+        withSeatHold(5L);
+
+        int expiredCount = expiryService.expireOverdueBookings();
+
+        assertThat(expiredCount).isEqualTo(1);
+        InOrder inOrder = inOrder(eventServiceClient, bookingRepository);
+        inOrder.verify(eventServiceClient).releaseSeats(500L, HOLD_ID);
+        ArgumentCaptor<Booking> saved = ArgumentCaptor.forClass(Booking.class);
+        inOrder.verify(bookingRepository).save(saved.capture());
+        assertThat(saved.getValue().getId()).isEqualTo(5L);
+        assertThat(saved.getValue().getStatus()).isEqualTo(Booking.Status.EXPIRED);
+        verify(eventServiceClient, never()).releaseTickets(anyLong(), anyInt());
+    }
+
+    /**
+     * Negative case (req 5.2): event-service is down while the seats are being released, so the
+     * booking is not flipped to EXPIRED and the next run retries it.
+     */
+    @Test
+    void seatReleaseFailure503_leavesBookingPendingForNextRun() {
+        Booking pending = booking(6L, Booking.Status.PENDING_PAYMENT, NOW.minusMinutes(3));
+        dataset(pending);
+        withSeatHold(6L);
+        doThrow(new ServiceUnavailableException("Event service is unavailable"))
+                .when(eventServiceClient).releaseSeats(500L, HOLD_ID);
+
+        int expiredCount = expiryService.expireOverdueBookings();
+
+        assertThat(expiredCount).isZero();
+        verify(eventServiceClient).releaseSeats(500L, HOLD_ID);
+        verify(bookingRepository, never()).save(any());
+        assertThat(pending.getStatus()).isEqualTo(Booking.Status.PENDING_PAYMENT);
     }
 
     @Test

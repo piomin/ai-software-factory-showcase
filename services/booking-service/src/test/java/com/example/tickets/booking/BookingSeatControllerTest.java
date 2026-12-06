@@ -19,17 +19,23 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -46,6 +52,22 @@ class BookingSeatControllerTest {
 
     private static final Instant FIXED_INSTANT = Instant.parse("2026-01-01T10:15:30Z");
     private static final String CUSTOMER_ID = "X-Customer-Id";
+    private static final String CARD_PAYMENT_BODY = """
+            {
+                "cardNumber": "4111111111111234",
+                "holderName": "Jane Doe",
+                "expiry": "12/28",
+                "cvv": "123"
+            }
+            """;
+    private static final String DECLINED_PAYMENT_BODY = """
+            {
+                "cardNumber": "4000000000000002",
+                "holderName": "Jane Doe",
+                "expiry": "12/28",
+                "cvv": "123"
+            }
+            """;
     private static final String CUSTOMER_NAME = "X-Customer-Name";
 
     @Autowired
@@ -203,13 +225,15 @@ class BookingSeatControllerTest {
     }
 
     /**
-     * Negative case: event-service refuses the hold because one seat is taken - the caller gets the
-     * 409 and neither a booking nor a seat row is stored.
+     * Negative case (req 4.2, 6.4): event-service refuses the hold because two seats are taken - the
+     * caller gets the 409 with exactly those seats in the body, and neither a booking nor a seat row
+     * is stored because the hold is the first thing the create flow does.
      */
     @Test
-    void createBooking_seatHoldRejected_returns409AndStoresNothing() throws Exception {
-        when(eventServiceClient.holdSeats(14L, List.of(301L, 302L)))
-                .thenThrow(new NotEnoughTicketsException("Requested seats are no longer available"));
+    void createBooking_seatHoldRejected_returns409ListingUnavailableSeatsAndStoresNothing() throws Exception {
+        when(eventServiceClient.holdSeats(14L, List.of(301L, 302L))).thenThrow(new SeatsUnavailableException(
+                List.of(new UnavailableSeat(301L, "Parterre", "A", 5, "SOLD"),
+                        new UnavailableSeat(302L, "Tribune", "B", 3, "HELD"))));
         long bookingsBefore = bookingRepository.count();
         long seatsBefore = bookingSeatRepository.count();
 
@@ -223,11 +247,136 @@ class BookingSeatControllerTest {
                                 }
                                 """))
                 .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.detail").value("Requested seats are no longer available"));
+                .andExpect(jsonPath("$.title").value("Seats unavailable"))
+                .andExpect(jsonPath("$.detail").value(containsString("seat 301")))
+                .andExpect(jsonPath("$.unavailableSeats.length()").value(2))
+                .andExpect(jsonPath("$.unavailableSeats[0].id").value(301))
+                .andExpect(jsonPath("$.unavailableSeats[0].sectorName").value("Parterre"))
+                .andExpect(jsonPath("$.unavailableSeats[0].row").value("A"))
+                .andExpect(jsonPath("$.unavailableSeats[0].number").value(5))
+                .andExpect(jsonPath("$.unavailableSeats[0].status").value("SOLD"))
+                .andExpect(jsonPath("$.unavailableSeats[1].id").value(302))
+                .andExpect(jsonPath("$.unavailableSeats[1].status").value("HELD"));
 
         assertThat(bookingRepository.count()).isEqualTo(bookingsBefore);
         assertThat(bookingSeatRepository.count()).isEqualTo(seatsBefore);
+        verify(eventServiceClient, never()).reserveTickets(anyLong(), anyInt());
+    }
+
+    /**
+     * Positive case (req 5.3): paying for a seat reservation sells exactly the seats held under its
+     * hold reference and confirms the booking.
+     */
+    @Test
+    void pay_seatBooking_sellsTheHeldSeatsAndConfirms() throws Exception {
+        long bookingId = createSeatBooking(15L, 24, "hold-9f", List.of(
+                new SeatHoldSeatResponse(401L, "Parterre", "A", 1, new BigDecimal("55.00"), "HELD")));
+
+        mockMvc.perform(post("/api/bookings/" + bookingId + "/payments")
+                        .header(CUSTOMER_ID, 24)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CARD_PAYMENT_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        verify(eventServiceClient).sellSeats(15L, "hold-9f");
+        verify(eventServiceClient, never()).releaseSeats(anyLong(), anyString());
+        assertThat(bookingRepository.findById(bookingId).orElseThrow().getStatus())
+                .isEqualTo(Booking.Status.CONFIRMED);
+    }
+
+    /**
+     * Negative case (req 4.4): a declined card does not sell the seats and does not release them
+     * either - they stay held until the customer cancels or the payment window expires.
+     */
+    @Test
+    void pay_seatBookingWithDeclinedCard_leavesSeatsHeld() throws Exception {
+        long bookingId = createSeatBooking(16L, 25, "hold-8d", List.of(
+                new SeatHoldSeatResponse(411L, "Parterre", "B", 2, new BigDecimal("55.00"), "HELD")));
+
+        mockMvc.perform(post("/api/bookings/" + bookingId + "/payments")
+                        .header(CUSTOMER_ID, 25)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(DECLINED_PAYMENT_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+
+        verify(eventServiceClient, never()).sellSeats(anyLong(), anyString());
+        verify(eventServiceClient, never()).releaseSeats(anyLong(), anyString());
+        assertThat(bookingRepository.findById(bookingId).orElseThrow().getStatus())
+                .isEqualTo(Booking.Status.PENDING_PAYMENT);
+    }
+
+    /**
+     * Positive case (req 5.2): cancelling a pending seat reservation releases its seat hold once,
+     * not the ticket counter.
+     */
+    @Test
+    void cancel_pendingSeatBooking_releasesTheSeatHoldOnce() throws Exception {
+        long bookingId = createSeatBooking(17L, 26, "hold-2c", List.of(
+                new SeatHoldSeatResponse(421L, "Tribune", "C", 4, new BigDecimal("35.00"), "HELD"),
+                new SeatHoldSeatResponse(422L, "Tribune", "C", 5, new BigDecimal("35.00"), "HELD")));
+
+        mockMvc.perform(post("/api/bookings/" + bookingId + "/cancel")
+                        .header(CUSTOMER_ID, 26)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        verify(eventServiceClient, times(1)).releaseSeats(17L, "hold-2c");
+        verify(eventServiceClient, never()).releaseTickets(anyLong(), anyInt());
+    }
+
+    /**
+     * Positive case (req 5.2): cancelling a paid seat reservation refunds it and releases the same
+     * hold the seats were sold from, still by hold reference and still only once.
+     */
+    @Test
+    void cancel_confirmedSeatBooking_refundsAndReleasesTheSeatHoldOnce() throws Exception {
+        long bookingId = createSeatBooking(18L, 27, "hold-1a", List.of(
+                new SeatHoldSeatResponse(431L, "Parterre", "D", 9, new BigDecimal("70.00"), "HELD")));
+
+        mockMvc.perform(post("/api/bookings/" + bookingId + "/payments")
+                        .header(CUSTOMER_ID, 27)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CARD_PAYMENT_BODY))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/bookings/" + bookingId + "/cancel")
+                        .header(CUSTOMER_ID, 27)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        verify(eventServiceClient).sellSeats(18L, "hold-1a");
+        verify(eventServiceClient, times(1)).releaseSeats(18L, "hold-1a");
+        verify(eventServiceClient, never()).releaseTickets(anyLong(), anyInt());
+    }
+
+    /** Holds two-ish seats through the API and returns the created booking id. */
+    private long createSeatBooking(long eventId, long customerId, String holdId,
+                                   List<SeatHoldSeatResponse> seats) throws Exception {
+        BigDecimal total = seats.stream().map(SeatHoldSeatResponse::price)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        when(eventServiceClient.holdSeats(eq(eventId), anyList()))
+                .thenReturn(new SeatHoldResponse(holdId, seats, total));
+
+        MvcResult result = mockMvc.perform(post("/api/bookings")
+                        .header(CUSTOMER_ID, customerId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "eventId": %d,
+                                    "seats": [%s]
+                                }
+                                """.formatted(eventId, seats.stream()
+                                .map(seat -> String.valueOf(seat.id()))
+                                .collect(Collectors.joining(", ")))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return bookingIdOf(result);
     }
 
     private long bookingIdOf(MvcResult result) throws Exception {
