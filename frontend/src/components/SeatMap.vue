@@ -6,13 +6,16 @@
  * (3.2). Free seats toggle the selection, held and sold seats are rendered disabled (6.3). The
  * summary lists the selected seats, their total and a reserve action that is disabled for 0 or more
  * than 10 seats; a 409 from the booking shows the server message plus the conflicting seats and
- * reloads the map (3.3/6.4).
+ * reloads the map (3.3/6.4). Once the reservation is placed, {@link BookingSummary} shows the status,
+ * expiry, booked seats and total, reading the authoritative copy back from the booking API (4.5/6.5).
  */
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { useSeatMap } from '../composables/useSeatMap'
+import { fetchBooking, type Booking } from '../api/bookings'
 import { formatPln } from '../utils/formatPrice'
+import BookingSummary from './BookingSummary.vue'
 import type { Seat, SeatStatus } from '../api/seats'
 
 const route = useRoute()
@@ -37,6 +40,9 @@ const {
 } = useSeatMap(eventId)
 
 const customerName = ref('')
+
+/** Authoritative copy of the booking shown in the confirmation; starts from the created one. */
+const confirmation = ref<Booking | null>(null)
 
 const STATUS_LABEL: Record<SeatStatus, string> = {
   FREE: 'Free',
@@ -81,8 +87,17 @@ function onSeatClick(seat: Seat): void {
   toggleSeat(seat)
 }
 
-function onReserve(): void {
-  void reserve(customerName.value)
+async function onReserve(): Promise<void> {
+  const placed = await reserve(customerName.value)
+  if (placed === null) {
+    return
+  }
+  confirmation.value = placed
+  try {
+    confirmation.value = await fetchBooking(placed.id)
+  } catch {
+    // The confirmation keeps the booking returned by the reservation call.
+  }
 }
 </script>
 
@@ -162,17 +177,10 @@ function onReserve(): void {
         </aside>
       </div>
 
-      <section v-else class="confirmation">
+      <section v-else-if="confirmation !== null" class="confirmation">
         <h3>Reservation placed</h3>
-        <dl>
-          <dt>Status</dt>
-          <dd class="booking-status">{{ created.status }}</dd>
-          <dt>Seats</dt>
-          <dd class="booking-tickets">{{ created.tickets }}</dd>
-          <dt>Amount</dt>
-          <dd class="booking-amount">{{ formatPln(created.amount) }}</dd>
-        </dl>
-        <RouterLink class="reservation-link" :to="`/bookings/${created.id}`">View reservation</RouterLink>
+        <BookingSummary :booking="confirmation" />
+        <RouterLink class="reservation-link" :to="`/bookings/${confirmation.id}`">View reservation</RouterLink>
       </section>
     </template>
   </section>
