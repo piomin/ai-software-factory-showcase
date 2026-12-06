@@ -16,6 +16,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,6 +25,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * account-service are open, service-internal endpoints are not routed at all, and - since
  * issue #143 - a protected call is only forwarded after the gateway verified the token itself and
  * rewrote {@code X-User-Id} / {@code X-User-Role} from it.
+ *
+ * <p>Issue #151 adds the seat endpoints of #129 and #131: {@code /api/events/{id}/seats},
+ * {@code /api/events/{id}/seat-hold} and {@code /api/events/{id}/seat-holds/{holdId}/...} ride the
+ * existing {@code event-service} route and seat bookings stay on {@code booking-service}, so no
+ * route in {@code application.yml} had to change.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingTest {
@@ -198,6 +204,77 @@ class GatewayRoutingTest {
                         .isEqualTo("event:/api/events|customer=42|email=ada@example.com|name=Ada Lovelace"
                                 + "|user=42|role=CUSTOMER")
                         .doesNotContain("hacker"));
+    }
+
+    @Test
+    void routesSeatMapReadToEventServiceWithoutToken() {
+        client.get().uri("/api/events/1/seats")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events/1/seats");
+    }
+
+    @Test
+    void routesSeatHoldToEventServiceWithForwardedIdentity() {
+        client.post().uri("/api/events/1/seat-hold")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"seatIds\":[101,102]}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("event:/api/events/1/seat-hold")
+                        .contains("|user=42|role=CUSTOMER"));
+    }
+
+    @Test
+    void routesSeatHoldReleaseToEventServiceWithForwardedIdentity() {
+        client.post().uri("/api/events/1/seat-holds/abc/release")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("event:/api/events/1/seat-holds/abc/release")
+                        .contains("|user=42|role=CUSTOMER"));
+    }
+
+    @Test
+    void routesSeatBookingToBookingService() {
+        client.post().uri("/api/bookings")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"eventId\":1,\"seatIds\":[101,102]}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("booking:/api/bookings")
+                        .contains("|user=42|role=CUSTOMER"));
+    }
+
+    @Test
+    void rejectsSeatWritesWithoutToken() {
+        client.post().uri("/api/events/1/seat-hold")
+                .exchange()
+                .expectStatus().isUnauthorized();
+        client.post().uri("/api/events/1/seat-holds/abc/release")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void doesNotRouteLookAlikeSeatPathToEventService() {
+        client.get().uri("/api/eventz/1/seats")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(Optional.ofNullable(result.getResponseBody()).orElse(""))
+                        .doesNotContain("event:"));
     }
 
     @Test
