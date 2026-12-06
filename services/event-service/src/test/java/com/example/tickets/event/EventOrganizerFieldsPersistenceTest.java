@@ -97,4 +97,28 @@ class EventOrganizerFieldsPersistenceTest {
         assertThat(event.getDescription()).isEmpty();
         assertThat(event.getStartsAt()).isNull();
     }
+
+    /**
+     * A draft shaped the way {@code EventService} creates one (issue #149) must stay invisible to the
+     * public queries of master and keep {@code date} in sync with {@code startsAt}.
+     */
+    @Test
+    void draftWithOwner_isHiddenFromPublicQueriesAndKeepsDateInSyncWithStartsAt() {
+        Event draft = new Event();
+        draft.setName("Rehearsal Night");
+        draft.setVenue("Basement Studio");
+        draft.setCity("Gdansk");
+        draft.setStartsAt(LocalDateTime.of(2026, 11, 13, 20, 0));
+        draft.setPrice(new BigDecimal("25.00"));
+        draft.setAvailableTickets(80);
+        draft.setStatus(EventStatus.DRAFT);
+        draft.setOwnerId(7L);
+
+        Event saved = eventRepository.saveAndFlush(draft);
+        entityManager.clear();
+
+        assertThat(saved.getDate()).isEqualTo(LocalDate.of(2026, 11, 13));
+        assertThat(eventRepository.findPublicEvents()).extracting(Event::getId).doesNotContain(saved.getId());
+        assertThat(eventRepository.findPublicById(saved.getId())).isEmpty();
+    }
 }

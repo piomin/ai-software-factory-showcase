@@ -15,7 +15,10 @@ const event: Event = {
   id: 7,
   name: 'Jazz Evening',
   venue: 'Blue Note Club',
+  city: 'Warsaw',
+  description: 'Doors open at 19:00.',
   date: '2025-07-20',
+  status: 'PUBLISHED',
   availableTickets: 200,
   price: 129.99,
 }

@@ -1,5 +1,7 @@
 package com.example.tickets.event;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -9,6 +11,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * RFC 9457 Problem Details for every error of event-service.
+ *
+ * <p>{@code @Order} matters: with {@code spring.mvc.problemdetails.enabled=true} Spring Boot
+ * registers its own catch-all advice, and without a precedence validation errors would be answered
+ * by that advice with a generic "Invalid request content." body that never names the offending
+ * field (issue #149, req 3.2).
+ */
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice
 class EventExceptionHandler {
 
@@ -74,15 +85,69 @@ class EventExceptionHandler {
         return problemDetail;
     }
 
+    /**
+     * Reports every rejected request body the same way - the {@code errors} map keys the offending
+     * field and {@code detail} names it, for a ticket reservation as well as for event creation.
+     */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail handleMethodArgumentNotValidException(MethodArgumentNotValidException ex) {
         Map<String, String> errors = new LinkedHashMap<>();
         ex.getBindingResult().getFieldErrors()
                 .forEach(error -> errors.putIfAbsent(error.getField(), String.valueOf(error.getDefaultMessage())));
+        return validationProblem(errors);
+    }
+
+    /**
+     * A rule checked in code rather than by Bean Validation (e.g. "startsAt must be in the future")
+     * is reported exactly like a constraint violation, naming the field (issue #149, req 3.2).
+     */
+    @ExceptionHandler(EventValidationException.class)
+    ProblemDetail handleEventValidationException(EventValidationException ex) {
+        return validationProblem(Map.of(ex.getField(), ex.getMessage()));
+    }
+
+    /**
+     * No verifiable caller: the request reached the service without the {@code X-User-Id} header the
+     * gateway injects for authenticated traffic (issue #149, req 2.1).
+     */
+    @ExceptionHandler(UnauthorizedException.class)
+    ProblemDetail handleUnauthorizedException(UnauthorizedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED.value());
+        problemDetail.setTitle("Unauthorized");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Authenticated caller without the required role (issue #149, req 2.2).
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    ProblemDetail handleForbiddenException(ForbiddenException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.FORBIDDEN.value());
+        problemDetail.setTitle("Forbidden");
+        problemDetail.setDetail(ex.getMessage());
+        problemDetail.setProperty("requiredRole", ex.getRequiredRole());
+        return problemDetail;
+    }
+
+    private static ProblemDetail validationProblem(Map<String, String> errors) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());
         problemDetail.setTitle("Bad Request");
-        problemDetail.setDetail("Invalid ticket reservation request");
+        problemDetail.setDetail(validationDetail(errors));
         problemDetail.setProperty("errors", errors);
         return problemDetail;
+    }
+
+    /**
+     * Names the first offending field so the failing field is visible in {@code detail} as well as
+     * in the {@code errors} map (issue #149).
+     */
+    private static String validationDetail(Map<String, String> errors) {
+        if (errors.isEmpty()) {
+            return "Invalid request";
+        }
+        Map.Entry<String, String> first = errors.entrySet().iterator().next();
+        String more = errors.size() > 1 ? " (and " + (errors.size() - 1) + " more)" : "";
+        return "Validation failed for field '" + first.getKey() + "': " + first.getValue() + more;
     }
 }
