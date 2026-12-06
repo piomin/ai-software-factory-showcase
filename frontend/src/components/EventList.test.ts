@@ -66,6 +66,21 @@ describe('EventList', () => {
     expect(links[1]?.attributes('href')).toBe('/book/7')
   })
 
+  it('links every event to its seat map', async () => {
+    const mockEvents: Event[] = [
+      { id: 1, name: 'Rock Fest 2025', venue: 'Main Stadium', city: 'Krakow', description: 'Three days of rock.', date: '2025-06-15', status: 'PUBLISHED', availableTickets: 5000, price: 50 },
+      { id: 7, name: 'Jazz Evening', venue: 'Blue Note Club', city: 'Gdansk', description: 'An evening of jazz.', date: '2025-07-20', status: 'PUBLISHED', availableTickets: 200, price: 129.99 },
+    ]
+
+    const wrapper = mountList({ events: mockEvents })
+    const links = wrapper.findAll('.seats-link')
+
+    expect(links).toHaveLength(2)
+    expect(links[0]?.text()).toBe('Choose seats')
+    expect(links[0]?.attributes('href')).toBe('/events/1/seats')
+    expect(links[1]?.attributes('href')).toBe('/events/7/seats')
+  })
+
   it('renders empty state when no events', async () => {
     const wrapper = mountList({ events: [] })
 

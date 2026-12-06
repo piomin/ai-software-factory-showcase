@@ -9,6 +9,7 @@ import MyReservationsView from './views/MyReservationsView.vue'
 import BookingDetails from './views/BookingDetails.vue'
 import BookingView from './views/BookingView.vue'
 import BookEventView from './views/BookEvent.vue'
+import SeatMap from './components/SeatMap.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -26,6 +27,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/my-reservations/:id', name: 'booking-details', component: BookingDetails, meta: { requiresAuth: true } },
   { path: '/bookings/:id', name: 'booking', component: BookingView, meta: { requiresAuth: true } },
   { path: '/book/:eventId', name: 'book', component: BookEventView, meta: { requiresAuth: true } },
+  { path: '/events/:eventId/seats', name: 'seat-map', component: SeatMap, meta: { requiresAuth: true } },
 ]
 
 export const LOGIN_PATH = '/login'
