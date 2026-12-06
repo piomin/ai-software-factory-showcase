@@ -1,5 +1,6 @@
 package com.example.tickets.event;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -14,6 +15,9 @@ import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -24,11 +28,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice test of the OpenAPI contract of event-service. Springdoc is not part of the
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
-@WebMvcTest(EventController.class)
-@Import(OpenApiConfiguration.class)
+@WebMvcTest({EventController.class, EventManagementController.class})
+@Import({OpenApiConfiguration.class, IdentityConfiguration.class})
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
 class OpenApiDocsEndpointTest {
+
+    private static final String CREATE_EVENT = "$.paths['/api/events'].post";
 
     @Autowired
     private MockMvc mockMvc;
@@ -42,13 +48,16 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private SeatRepository seatRepository;
 
+    @MockitoBean
+    private EventService eventService;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Event Service API\"");
-        assertThat(body).contains("\"version\":\"1.0.0\"");
+        assertThat(body).contains("\"version\":\"1.1.0\"");
         assertThat(body).contains("/api/events");
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
@@ -66,11 +75,51 @@ class OpenApiDocsEndpointTest {
     }
 
     @Test
+    void apiDocs_documentsCreateEventOperationWithIdentityHeaders() throws Exception {
+        String body = apiDocs();
+
+        assertThat((Object) JsonPath.read(body, CREATE_EVENT)).isNotNull();
+        assertThat(schemaRefOfCreateEventBody(body)).contains("EventCreateRequest");
+
+        assertThat(headerParameter(body, "X-User-Id")).isPresent().get().satisfies(parameter -> {
+            assertThat(parameter.get("in")).isEqualTo("header");
+            assertThat(parameter.get("required")).isEqualTo(true);
+        });
+        assertThat(headerParameter(body, "X-User-Role")).isPresent().get()
+                .satisfies(parameter -> assertThat(parameter.get("in")).isEqualTo("header"));
+    }
+
+    @Test
+    void apiDocs_documentsCreateEventResponsesIncludingProblemDetails() throws Exception {
+        String body = apiDocs();
+
+        assertThat((Object) JsonPath.read(body, CREATE_EVENT + ".responses['201']")).isNotNull();
+        assertThat(body).contains("EventManagementResponse");
+        for (String code : List.of("400", "401", "403")) {
+            Map<String, Object> response = JsonPath.read(body, CREATE_EVENT + ".responses['" + code + "']");
+            assertThat(response).as("response %s of POST /api/events", code).isNotNull();
+            assertThat(String.valueOf(response.get("content"))).as("problem+json body of %s", code)
+                    .contains("application/problem+json");
+        }
+    }
+
+    @Test
     void apiDocs_doesNotListUndocumentedPaths() throws Exception {
         String body = apiDocs();
 
         assertThat(body).doesNotContain("/api/events/{id}/seating-plan");
         assertThat(body).doesNotContain("/api/bookings");
+    }
+
+    private static Optional<Map<String, Object>> headerParameter(String body, String name) {
+        List<Map<String, Object>> parameters =
+                JsonPath.read(body, CREATE_EVENT + ".parameters[?(@.name == '" + name + "')]");
+        return parameters.stream().findFirst();
+    }
+
+    private static String schemaRefOfCreateEventBody(String body) {
+        Object ref = JsonPath.read(body, CREATE_EVENT + ".requestBody.content['application/json'].schema.$ref");
+        return String.valueOf(ref);
     }
 
     private String apiDocs() throws Exception {
