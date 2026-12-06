@@ -7,6 +7,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+
 /**
  * Registers customers (req 1.1-1.4), authenticates them for login (req 2.1-2.3, issue #113) and
  * serves the authenticated profile endpoints (issue #117).
@@ -19,12 +23,17 @@ class AccountService {
 
     private static final Logger log = LoggerFactory.getLogger(AccountService.class);
 
+    private static final int MAX_FAILED_ATTEMPTS = 5;
+    private static final Duration LOCKOUT_DURATION = Duration.ofMinutes(5);
+
     private final CustomerRepository customerRepository;
     private final PasswordEncoder passwordEncoder;
+    private final Clock clock;
 
-    AccountService(CustomerRepository customerRepository, PasswordEncoder passwordEncoder) {
+    AccountService(CustomerRepository customerRepository, PasswordEncoder passwordEncoder, Clock clock) {
         this.customerRepository = customerRepository;
         this.passwordEncoder = passwordEncoder;
+        this.clock = clock;
     }
 
     @Transactional
@@ -52,15 +61,43 @@ class AccountService {
      * Unknown e-mail and a wrong password take the same path and raise the same exception (req 2.3),
      * so the error response cannot be used to enumerate accounts; the failure log names neither the
      * e-mail nor the password.
+     *
+     * <p>Brute-force lockout (issue #116, req 97): each wrong password increments {@code
+     * failedAttempts}; on the fifth consecutive failure the account is locked for {@link
+     * #LOCKOUT_DURATION} and the counter is reset. While the lock is in force the password is never
+     * compared and {@link AccountLockedException} is raised. A successful login clears both
+     * counters. The transaction is not read-only and must not roll back on the credential
+     * exceptions, otherwise the counter update would be discarded before the 401 is returned.
      */
-    @Transactional(readOnly = true)
+    @Transactional(noRollbackFor = InvalidCredentialsException.class)
     Customer login(LoginRequest request) {
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), clock.getZone());
         Customer customer = customerRepository.findByEmail(request.email()).orElse(null);
-        if (customer == null || !passwordEncoder.matches(request.password(), customer.getPasswordHash())) {
+        if (customer == null) {
             log.warn("Login rejected: invalid credentials");
             throw new InvalidCredentialsException();
         }
 
+        if (customer.getLockedUntil() != null && customer.getLockedUntil().isAfter(now)) {
+            long retryAfterSeconds = Math.max(1, Duration.between(now, customer.getLockedUntil()).getSeconds());
+            log.warn("Login rejected: account locked");
+            throw new AccountLockedException(retryAfterSeconds);
+        }
+
+        if (!passwordEncoder.matches(request.password(), customer.getPasswordHash())) {
+            int failedAttempts = customer.getFailedAttempts() + 1;
+            if (failedAttempts >= MAX_FAILED_ATTEMPTS) {
+                customer.setFailedAttempts(0);
+                customer.setLockedUntil(now.plus(LOCKOUT_DURATION));
+            } else {
+                customer.setFailedAttempts(failedAttempts);
+            }
+            log.warn("Login rejected: invalid credentials");
+            throw new InvalidCredentialsException();
+        }
+
+        customer.setFailedAttempts(0);
+        customer.setLockedUntil(null);
         log.info("Logged in account id={} email={}", customer.getId(), customer.getEmail());
         return customer;
     }

@@ -60,6 +60,11 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_documentsRetryAfterHeaderOnLoginUnauthorizedResponse() throws Exception {
+        assertThat(apiDocs()).contains("Retry-After");
+    }
+
+    @Test
     void apiDocs_listsProfileEndpointsWithTheirDtos() throws Exception {
         String body = apiDocs();
 
