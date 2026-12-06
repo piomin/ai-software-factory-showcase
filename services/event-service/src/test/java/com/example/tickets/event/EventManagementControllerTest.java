@@ -27,8 +27,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -81,6 +83,9 @@ class EventManagementControllerTest {
 
     @MockitoBean
     private SeatRepository seatRepository;
+
+    @MockitoBean
+    private SeatHoldRepository seatHoldRepository;
 
     @MockitoBean
     private EventAvailabilityService availabilityService;
@@ -426,6 +431,184 @@ class EventManagementControllerTest {
         verify(eventRepository, never()).saveAndFlush(any(Event.class));
     }
 
+    @Test
+    void updateDraft_validEditOfEmptyDraft_returns200WithNewValuesAndFullFreePool() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        String edited = body("\"Updated Rock Fest\"", "\"A fresh draft description\"", "\"Aux Arena\"", "\"Krakow\"",
+                "\"2026-06-01T20:00:00\"", "99.50", "200");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.id").value(EVENT_ID))
+                .andExpect(jsonPath("$.name").value("Updated Rock Fest"))
+                .andExpect(jsonPath("$.description").value("A fresh draft description"))
+                .andExpect(jsonPath("$.venue").value("Aux Arena"))
+                .andExpect(jsonPath("$.city").value("Krakow"))
+                .andExpect(jsonPath("$.startsAt").value("2026-06-01T20:00:00"))
+                .andExpect(jsonPath("$.price").value(99.50))
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.ownerId").value(7))
+                .andExpect(jsonPath("$.capacity").value(200))
+                .andExpect(jsonPath("$.availableTickets").value(200))
+                .andExpect(jsonPath("$.soldTickets").value(0));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
+    @Test
+    void updateDraft_blankName_returns400NamingNameAndKeepsDraft() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        String edited = body("\"\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "100");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.name").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("name")));
+    }
+
+    @Test
+    void updateDraft_capacityBelowOne_returns400NamingCapacity() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "0");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.capacity").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("capacity")));
+    }
+
+    @Test
+    void updateDraft_pastStart_returns400NamingStartsAt() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2020-05-20T19:00:00\"", "149.99", "100");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.startsAt").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("startsAt")));
+    }
+
+    @Test
+    void updateDraft_capacityBelowAlreadySold_returns400NamingCapacity() throws Exception {
+        stubOwnedEvent(ownedDraftWithSoldTickets(5));
+        String edited = body("\"Updated Rock Fest\"", "null", "\"Main Stadium\"", "\"Warsaw\"",
+                "\"2026-06-01T20:00:00\"", "149.99", "3");
+
+        mockMvc.perform(updateAsOrganizer(edited))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.capacity").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("5 tickets already sold")));
+    }
+
+    @Test
+    void updateDraft_foreignOrSeededOrUnknownEvent_returns404() throws Exception {
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(updateAsOrganizer(VALID_BODY))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"));
+    }
+
+    @Test
+    void updateDraft_customerRole_returns403() throws Exception {
+        mockMvc.perform(jsonViaPut(body("\"X\"", "null", "\"v\"", "\"c\"",
+                        "\"2026-06-01T20:00:00\"", "10.00", "50"))
+                        .header(USER_ID_HEADER, "7").header(USER_ROLE_HEADER, CUSTOMER))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Forbidden"))
+                .andExpect(jsonPath("$.requiredRole").value(ORGANIZER));
+    }
+
+    @Test
+    void deleteDraft_emptyDraft_returns204AndDeletesTheRow() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        when(seatHoldRepository.existsByEventId(EVENT_ID)).thenReturn(false);
+
+        mockMvc.perform(deleteAsOrganizer())
+                .andExpect(status().isNoContent());
+
+        verify(eventRepository).delete(any(Event.class));
+    }
+
+    @Test
+    void deleteDraft_draftWithSoldTickets_returns409TellingToCancelAndKeepsTheRow() throws Exception {
+        stubOwnedEvent(ownedDraftWithSoldTickets(4));
+
+        mockMvc.perform(deleteAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Event Has Tickets"))
+                .andExpect(jsonPath("$.detail").value(containsString("4 tickets taken")))
+                .andExpect(jsonPath("$.detail").value(containsString("cancel")));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
+    @Test
+    void deleteDraft_draftWithOpenSeatHold_returns409AndKeepsTheRow() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+        when(seatHoldRepository.existsByEventId(EVENT_ID)).thenReturn(true);
+
+        mockMvc.perform(deleteAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.title").value("Event Has Tickets"))
+                .andExpect(jsonPath("$.detail").value(containsString("open seat hold")))
+                .andExpect(jsonPath("$.detail").value(containsString("cancel")));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
+    @Test
+    void deleteDraft_publishedEvent_returns409CancelInstead() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.PUBLISHED, FUTURE_START));
+
+        mockMvc.perform(deleteAsOrganizer())
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Illegal Event Status Transition"))
+                .andExpect(jsonPath("$.currentStatus").value("PUBLISHED"))
+                .andExpect(jsonPath("$.detail").value(containsString("DRAFT")));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
+    @Test
+    void deleteDraft_foreignOrSeededOrUnknownEvent_returns404() throws Exception {
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(deleteAsOrganizer())
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
+    @Test
+    void deleteDraft_customerRole_returns403AndDeletesNothing() throws Exception {
+        mockMvc.perform(delete("/api/events/" + EVENT_ID + "/management")
+                        .header(USER_ID_HEADER, "7")
+                        .header(USER_ROLE_HEADER, CUSTOMER))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Forbidden"))
+                .andExpect(jsonPath("$.requiredRole").value(ORGANIZER));
+
+        verify(eventRepository, never()).delete(any(Event.class));
+    }
+
     private void assertFieldRejected(String requestBody, String field) throws Exception {
         stubSaveWithId(10L);
 
@@ -478,6 +661,30 @@ class EventManagementControllerTest {
         event.setSoldTickets(0);
         event.setCancellationPending(false);
         return event;
+    }
+
+    /** A DRAFT owned by the caller that already sold {@code soldTickets} of its 100 seat capacity. */
+    private Event ownedDraftWithSoldTickets(int soldTickets) {
+        Event event = ownedEvent(EventStatus.DRAFT, FUTURE_START);
+        event.setSoldTickets(soldTickets);
+        event.setAvailableTickets(100 - soldTickets);
+        return event;
+    }
+
+    private MockHttpServletRequestBuilder updateAsOrganizer(String body) {
+        return jsonViaPut(body).header(USER_ID_HEADER, "7").header(USER_ROLE_HEADER, ORGANIZER);
+    }
+
+    private MockHttpServletRequestBuilder jsonViaPut(String body) {
+        return put("/api/events/" + EVENT_ID + "/management")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+    }
+
+    private MockHttpServletRequestBuilder deleteAsOrganizer() {
+        return delete("/api/events/" + EVENT_ID + "/management")
+                .header(USER_ID_HEADER, "7")
+                .header(USER_ROLE_HEADER, ORGANIZER);
     }
 
     private MockHttpServletRequestBuilder publishAsOrganizer() {

@@ -10,9 +10,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -179,5 +181,89 @@ class EventManagementController {
             @Parameter(hidden = true) AuthenticatedPrincipal principal,
             @PathVariable long id) {
         return EventManagementResponse.from(eventService.publish(principal, id));
+    }
+
+    @Operation(summary = "Edit a draft event",
+            description = "Requires the ORGANIZER role. Rewrites every editable field of the caller's own draft - "
+                    + "name, description, venue, city, startsAt, price and capacity - under the same rules as "
+                    + "creation: the start has to stay in the future and the new capacity has to cover the tickets "
+                    + "already sold, each violation answered with a 400 naming the offending field. While nothing is "
+                    + "sold the free pool is reset to the new capacity; the status is never changed by an edit. An "
+                    + "event of another organizer, a seeded event without an owner and an unknown id all answer the "
+                    + "same 404; a status an edit is not allowed from is refused by the central status guard with a "
+                    + "409 naming it.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "The draft is updated and returned with its new values",
+                            content = @Content(mediaType = "application/json",
+                                    schema = @Schema(implementation = EventManagementResponse.class))),
+                    @ApiResponse(responseCode = "400", description = "Validation failed - a blank field, a start not in "
+                            + "the future or a capacity below the tickets already sold - the offending field is named "
+                            + "in the errors map",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "409", description = "Editing is not allowed from the current status - "
+                            + "currentStatus and requestedStatus in the body name the rejected transition",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @PutMapping("/{id}/management")
+    EventManagementResponse updateEvent(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal,
+            @PathVariable long id,
+            @Valid @RequestBody EventUpdateRequest request) {
+        return EventManagementResponse.from(eventService.updateDraft(principal, id, request));
+    }
+
+    @Operation(summary = "Delete a draft event that handed out no tickets",
+            description = "Requires the ORGANIZER role. Removes the caller's own draft outright while it sold no "
+                    + "tickets and no seat hold was ever issued for it, answered 204 with no body. A draft that "
+                    + "already has sold tickets or an open reservation is kept and answered 409 telling the owner to "
+                    + "cancel instead of delete; deleting a PUBLISHED event is refused by the central status guard "
+                    + "with a 409 for the same reason. An event of another organizer, a seeded event without an owner "
+                    + "and an unknown id all answer the same 404.",
+            responses = {
+                    @ApiResponse(responseCode = "204", description = "The empty draft was deleted, no body is returned",
+                            content = @Content),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "409", description = "The event still has tickets taken or an open "
+                            + "seat hold, or its status only allows cancelling it - the detail tells the owner to "
+                            + "cancel instead of delete",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @DeleteMapping("/{id}/management")
+    ResponseEntity<Void> deleteEvent(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal,
+            @PathVariable long id) {
+        eventService.deleteDraft(principal, id);
+        return ResponseEntity.noContent().build();
     }
 }

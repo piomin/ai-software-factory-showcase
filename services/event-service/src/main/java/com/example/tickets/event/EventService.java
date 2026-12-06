@@ -22,11 +22,14 @@ class EventService {
     private static final Logger log = LoggerFactory.getLogger(EventService.class);
 
     private final EventRepository eventRepository;
+    private final SeatHoldRepository seatHoldRepository;
     private final EventStatusGuard statusGuard;
     private final Clock clock;
 
-    EventService(EventRepository eventRepository, EventStatusGuard statusGuard, Clock clock) {
+    EventService(EventRepository eventRepository, SeatHoldRepository seatHoldRepository,
+                 EventStatusGuard statusGuard, Clock clock) {
         this.eventRepository = eventRepository;
+        this.seatHoldRepository = seatHoldRepository;
         this.statusGuard = statusGuard;
         this.clock = clock;
     }
@@ -59,6 +62,75 @@ class EventService {
         log.info("Created draft event {} with capacity {} for organizer {}",
                 saved.getId(), request.capacity(), principal.userId());
         return saved;
+    }
+
+    /**
+     * Rewrites every editable field of the caller's own draft {@code id} in place (issue #168,
+     * req 4.4). The owner-scoped lookup runs first, so a foreign owner, an ownerless seeded row and
+     * an unknown id all answer the one 404 (see {@link #ownedOrThrow}) before the event is even
+     * inspected. The central {@link EventStatusGuard} then has to allow the {@code EDIT} action, so
+     * a lifecycle state that does not permit editing is refused with its usual 409 naming the
+     * status. Only then the same rules as creation apply: {@code startsAt} has to be strictly in the
+     * future compared with the injected clock (field-level 400 naming {@code startsAt}, req 3.2), and
+     * the new capacity has to cover the tickets already sold - a draft only ever holds reservations
+     * once it was published, so shrinking it below {@code soldTickets} would make the ticket pool
+     * inconsistent and is rejected with a field-level 400 naming {@code capacity}. The pool is then
+     * reset so that {@code availableTickets + soldTickets} equals the new capacity: with nothing sold
+     * the whole capacity is free again, otherwise the sold tickets stay reserved. The mutation runs
+     * on the managed entity and is flushed by the surrounding transaction.
+     */
+    @Transactional
+    Event updateDraft(AuthenticatedPrincipal principal, long id, EventUpdateRequest request) {
+        Event event = findOwnedOrThrow(principal, id);
+        statusGuard.requireEditAllowed(event);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), clock.getZone());
+        if (request.startsAt() == null || !request.startsAt().isAfter(now)) {
+            throw new EventValidationException("startsAt", "must be in the future");
+        }
+        if (request.capacity() < event.getSoldTickets()) {
+            throw new EventValidationException("capacity",
+                    "must not be below the " + event.getSoldTickets() + " tickets already sold");
+        }
+        event.setName(request.name());
+        if (request.description() != null) {
+            event.setDescription(request.description());
+        }
+        event.setVenue(request.venue());
+        event.setCity(request.city());
+        event.setStartsAt(request.startsAt());
+        event.setPrice(request.price());
+        if (event.getSoldTickets() == 0) {
+            event.setAvailableTickets(request.capacity());
+        } else {
+            event.setAvailableTickets(request.capacity() - event.getSoldTickets());
+        }
+        log.info("Updated draft event {} of organizer {} to capacity {} sold {}",
+                id, principal.userId(), request.capacity(), event.getSoldTickets());
+        return event;
+    }
+
+    /**
+     * Deletes the caller's own draft {@code id} outright (issue #168, req 4.7). The owner-scoped
+     * lookup answers the one 404 for a foreign, seeded or unknown id; the {@link EventStatusGuard}
+     * then rejects anything but a {@code DRAFT} with its 409, so a published event has to be
+     * cancelled instead of deleted and an already deleted one simply is not found. A draft is only
+     * really removed while it handed no tickets to customers ({@code soldTickets == 0}) and no seat
+     * hold was ever issued for it; a draft that already has sold tickets or an open reservation
+     * answers 409 through {@link EventHasTicketsException} telling the owner to cancel instead, so
+     * an existing reservation is never orphaned. Only a draft with nothing at stake is deleted.
+     */
+    @Transactional
+    void deleteDraft(AuthenticatedPrincipal principal, long id) {
+        Event event = findOwnedOrThrow(principal, id);
+        statusGuard.requireDeleteAllowed(event);
+        boolean hasHold = seatHoldRepository.existsByEventId(id);
+        if (event.getSoldTickets() > 0 || hasHold) {
+            throw new EventHasTicketsException("Event " + id + " already has " + event.getSoldTickets()
+                    + " tickets taken" + (hasHold ? " and an open seat hold" : "")
+                    + "; cancel the event instead of deleting it");
+        }
+        eventRepository.delete(event);
+        log.info("Deleted empty draft event {} of organizer {}", id, principal.userId());
     }
 
     /**

@@ -16,7 +16,9 @@ import org.springframework.context.annotation.Configuration;
  * {@code GET /api/events/{id}/management} and the sold / capacity ticket counters on the management
  * view (issue #158); 1.4.0 adds {@code POST /api/events/{id}/publish} for organizers and the 409
  * Problem Detail the central status guard answers for a transition the current event status does not
- * allow (issue #163).
+ * allow (issue #163); 1.5.0 adds {@code PUT /api/events/{id}/management} for editing a draft and
+ * {@code DELETE /api/events/{id}/management} for deleting one that handed out no tickets, both
+ * answered 409 when the status guard or the taken tickets block the change (issue #168).
  */
 @Configuration
 class OpenApiConfiguration {
@@ -25,8 +27,8 @@ class OpenApiConfiguration {
     OpenAPI eventServiceOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("Event Service API")
-                .description("Events, organizer event creation, organizer event reads, organizer event publishing "
-                        + "and internal ticket reservation / release of event-service")
-                .version("1.4.0"));
+                .description("Events, organizer event creation, organizer event reads, organizer event editing, "
+                        + "deleting and publishing and internal ticket reservation / release of event-service")
+                .version("1.5.0"));
     }
 }

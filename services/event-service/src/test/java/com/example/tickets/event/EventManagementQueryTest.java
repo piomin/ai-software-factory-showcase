@@ -52,6 +52,9 @@ class EventManagementQueryTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SeatHoldRepository seatHoldRepository;
+
     @TestConfiguration
     static class FixedClockConfiguration {
 

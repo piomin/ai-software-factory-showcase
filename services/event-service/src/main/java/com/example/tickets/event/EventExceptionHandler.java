@@ -83,6 +83,20 @@ class EventExceptionHandler {
     }
 
     /**
+     * A delete refused because the draft still handed tickets to customers or has an open seat hold.
+     * Distinct from {@link IllegalEventTransitionException} - the status would allow a delete here, it
+     * is the taken tickets that block it - so the detail names them and tells the owner to cancel
+     * instead (issue #168, req 4.7).
+     */
+    @ExceptionHandler(EventHasTicketsException.class)
+    ProblemDetail handleEventHasTicketsException(EventHasTicketsException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Event Has Tickets");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
      * A lifecycle action the status of the event does not allow. Both statuses travel as properties
      * as well as inside {@code detail}, so an organizer client can branch on them instead of parsing
      * the message (issue #163, req 3.3-3.6). Deleting an event has no resulting status, so
