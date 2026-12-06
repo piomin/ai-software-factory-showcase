@@ -45,6 +45,9 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private SeatHoldService seatHoldService;
 
+    @MockitoBean
+    private EventAvailabilityService availabilityService;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();

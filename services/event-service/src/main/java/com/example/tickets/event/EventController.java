@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -23,29 +24,37 @@ class EventController {
     private final Clock clock;
     private final SectorRepository sectorRepository;
     private final SeatRepository seatRepository;
+    private final EventAvailabilityService availabilityService;
 
-    EventController(EventRepository eventRepository, Clock clock, SectorRepository sectorRepository, SeatRepository seatRepository) {
+    EventController(EventRepository eventRepository, Clock clock, SectorRepository sectorRepository,
+                    SeatRepository seatRepository, EventAvailabilityService availabilityService) {
         this.eventRepository = eventRepository;
         this.clock = clock;
         this.sectorRepository = sectorRepository;
         this.seatRepository = seatRepository;
+        this.availabilityService = availabilityService;
     }
 
     @GetMapping
     @Operation(description = "Public event list: only PUBLISHED and FINISHED rows are returned, DRAFT and CANCELLED are "
-            + "filtered out by the query. A PUBLISHED event that has already started is reported as FINISHED.")
+            + "filtered out by the query. A PUBLISHED event that has already started is reported as FINISHED. "
+            + "Available tickets are derived from the free seats of the event.")
     List<EventResponse> listEvents() {
-        return eventRepository.findPublicEvents().stream()
-                .map(event -> EventResponse.from(event, clock))
+        List<Event> events = eventRepository.findPublicEvents();
+        Map<Long, Integer> availability = availabilityService.availableTicketsFor(events);
+        return events.stream()
+                .map(event -> EventResponse.from(event, clock, availability.get(event.getId())))
                 .toList();
     }
 
     @GetMapping("/{id}")
     @Operation(description = "Public event details: a DRAFT or CANCELLED event is answered with the same 404 Problem "
-            + "Detail as an unknown id, so it cannot be told apart from a missing one.")
+            + "Detail as an unknown id, so it cannot be told apart from a missing one. Available tickets are derived "
+            + "from the free seats of the event.")
     ResponseEntity<EventResponse> getEvent(@PathVariable long id) {
         return eventRepository.findPublicById(id)
-                .map(event -> ResponseEntity.ok(EventResponse.from(event, clock)))
+                .map(event -> ResponseEntity.ok(
+                        EventResponse.from(event, clock, availabilityService.availableTickets(event))))
                 .orElseThrow(() -> new EventNotFoundException(id));
     }
 
@@ -87,10 +96,11 @@ class EventController {
         if (updated == 0) {
             throw new NotEnoughTicketsException(request.tickets(), event.getAvailableTickets());
         }
+        holdSeats(id, request.tickets());
         Event updatedEvent = eventRepository.findById(id)
                 .orElseThrow(() -> new EventNotFoundException(id));
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new EventReservationResponse(request.tickets(), updatedEvent.getAvailableTickets()));
+                .body(new EventReservationResponse(request.tickets(), availabilityService.availableTickets(updatedEvent)));
     }
 
     @PostMapping("/{id}/ticket-release")
@@ -100,6 +110,28 @@ class EventController {
         eventRepository.findById(id)
                 .orElseThrow(() -> new EventNotFoundException(id));
         eventRepository.increaseAvailableTickets(id, request.tickets());
+        releaseSeats(id, request.tickets());
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Moves free seats to HELD so the seat-derived availability of issue #133 follows the legacy
+     * reservation path used by booking-service. Seats that already carry a hold reference of
+     * issue #131 are skipped, so the atomic hold endpoints keep ownership of their own seats.
+     */
+    private void holdSeats(long eventId, int tickets) {
+        List<Long> seatIds = seatRepository.findIdsByEventIdAndStatusWithoutHold(
+                eventId, SeatStatus.FREE, PageRequest.of(0, tickets));
+        if (!seatIds.isEmpty()) {
+            seatRepository.updateStatusByIds(seatIds, SeatStatus.HELD);
+        }
+    }
+
+    private void releaseSeats(long eventId, int tickets) {
+        List<Long> seatIds = seatRepository.findIdsByEventIdAndStatusWithoutHold(
+                eventId, SeatStatus.HELD, PageRequest.of(0, tickets));
+        if (!seatIds.isEmpty()) {
+            seatRepository.updateStatusByIds(seatIds, SeatStatus.FREE);
+        }
     }
 }

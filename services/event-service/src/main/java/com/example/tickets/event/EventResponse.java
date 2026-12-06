@@ -14,7 +14,7 @@ public record EventResponse(Long id,
                             int availableTickets,
                             BigDecimal price) {
 
-    static EventResponse from(Event event, Clock clock) {
+    static EventResponse from(Event event, Clock clock, int availableTickets) {
         return new EventResponse(
                 event.getId(),
                 event.getName(),
@@ -23,7 +23,7 @@ public record EventResponse(Long id,
                 event.getDescription(),
                 event.getDate(),
                 event.reportedStatus(clock),
-                event.getAvailableTickets(),
+                availableTickets,
                 event.getPrice());
     }
 }

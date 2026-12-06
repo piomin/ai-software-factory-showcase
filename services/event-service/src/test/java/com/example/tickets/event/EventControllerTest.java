@@ -33,7 +33,8 @@ class EventControllerTest {
     private final EventRepository repository = Mockito.mock(EventRepository.class);
     private final SectorRepository sectorRepository = Mockito.mock(SectorRepository.class);
     private final SeatRepository seatRepository = Mockito.mock(SeatRepository.class);
-    private final EventController controller = new EventController(repository, CLOCK, sectorRepository, seatRepository);
+    private final EventController controller = new EventController(repository, CLOCK, sectorRepository,
+            seatRepository, new EventAvailabilityService(seatRepository));
 
     @Test
     void listEvents_mapsPublicFieldsOfPublishedEvents() {

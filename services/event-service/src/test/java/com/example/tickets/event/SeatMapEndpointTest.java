@@ -34,6 +34,9 @@ class SeatMapEndpointTest {
     @MockitoBean
     private SeatRepository seatRepository;
 
+    @MockitoBean
+    private EventAvailabilityService availabilityService;
+
     @Test
     void getSeatMap_returnsAllSectorsRowsAndSeatsWithStatuses() throws Exception {
         when(eventRepository.findById(1L)).thenReturn(Optional.of(
