@@ -2,6 +2,7 @@ package com.example.tickets.event;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -107,6 +108,17 @@ public class Event {
 
     public void setStatus(EventStatus status) {
         this.status = status;
+    }
+
+    /**
+     * Status as the public side reports it: a {@link EventStatus#PUBLISHED} event whose start has
+     * already passed is finished, even though no job ever wrote the change (finished-on-read).
+     */
+    EventStatus reportedStatus(Clock clock) {
+        if (status == EventStatus.PUBLISHED && startsAt != null && startsAt.isBefore(LocalDateTime.now(clock))) {
+            return EventStatus.FINISHED;
+        }
+        return status;
     }
 
     public LocalDateTime getStartsAt() {

@@ -27,14 +27,14 @@ class EventOrganizerFieldsPersistenceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void freshBuild_appliesAllMigrationsUpToV7() {
+    void freshBuild_appliesAllMigrationsUpToV8() {
         List<String> applied = entityManager
                 .createNativeQuery(
                         "SELECT \"version\" FROM \"flyway_schema_history\" "
                                 + "WHERE \"success\" = TRUE ORDER BY \"installed_rank\"")
                 .getResultList();
 
-        assertThat(applied).contains("1", "2", "3", "4", "5", "6", "7");
+        assertThat(applied).contains("1", "2", "3", "4", "5", "6", "7", "8");
     }
 
     @Test
@@ -49,8 +49,9 @@ class EventOrganizerFieldsPersistenceTest {
         assertThat(seeded).allSatisfy(event -> {
             assertThat(event.getStatus()).isEqualTo(EventStatus.PUBLISHED);
             assertThat(event.getOwnerId()).isNull();
-            assertThat(event.getCity()).isEmpty();
-            assertThat(event.getDescription()).isEmpty();
+            // V7 leaves both empty, V8 fills them with the public catalogue text.
+            assertThat(event.getCity()).isNotBlank();
+            assertThat(event.getDescription()).isNotBlank();
             assertThat(event.getCancelReason()).isNull();
             assertThat(event.isCancellationPending()).isFalse();
             assertThat(event.getStartsAt()).isNotNull();
