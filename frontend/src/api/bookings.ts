@@ -1,13 +1,30 @@
+import { request, type RequestOptions } from './http'
+
+export { ApiError, type UnavailableSeat } from './http'
+
 export type BookingStatus = 'PENDING_PAYMENT' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED'
+
+/** One booked seat as the booking API exposes it (req 4.5). */
+export interface SeatOnBooking {
+  seatId: number
+  sectorName: string
+  row: string
+  number: number
+  price: number
+}
 
 export interface Booking {
   id: number
   eventId: number
   customerName: string
+  /** Owner id from the gateway-injected identity; null on bookings predating ownership. */
+  customerId: number | null
   tickets: number
   status: BookingStatus
   amount: number
   expiresAt: string | null
+  /** Booked seats; only present on seat-based bookings. */
+  seats?: SeatOnBooking[]
 }
 
 export type PaymentStatus = 'SUCCESS' | 'DECLINED'
@@ -20,10 +37,13 @@ export interface PaymentResult {
   reason: string | null
 }
 
+/** Owner is not sent anymore: the gateway forwards the verified identity of the caller. */
 export interface NewBooking {
   eventId: number
-  customerName: string
-  tickets: number
+  /** Number of tickets without seat selection; mutually exclusive with `seats`. */
+  tickets?: number
+  /** Ids of the seats to book, 1 to 10 of them; mutually exclusive with `tickets`. */
+  seats?: number[]
 }
 
 export interface CardDetails {
@@ -33,76 +53,12 @@ export interface CardDetails {
   cvv: string
 }
 
-/**
- * Error carrying the RFC 9457 Problem Details returned by the services. `message` is the
- * human-readable text to show the user: the server `detail` when the response is a parseable
- * 4xx, or {@link UNAVAILABLE_MESSAGE} for 5xx, unparseable bodies and network failures (N3).
- * `status` is the HTTP status, or 0 when no response was received at all.
- */
-export class ApiError extends Error {
-  readonly title: string
-  readonly detail: string
-  readonly status: number
-
-  constructor(message: string, title: string, detail: string, status: number) {
-    super(message)
-    this.name = 'ApiError'
-    this.title = title
-    this.detail = detail
-    this.status = status
-  }
-}
-
+/** Shown for 5xx, unparseable bodies and network failures (N3). */
 export const UNAVAILABLE_MESSAGE = 'Payments are temporarily unavailable'
 
-interface ProblemDetails {
-  title: string
-  detail: string
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(path, init)
-  } catch {
-    throw unavailable(0)
-  }
-
-  if (response.ok) {
-    try {
-      return (await response.json()) as T
-    } catch {
-      throw unavailable(response.status)
-    }
-  }
-
-  const problem = await readProblem(response)
-  if (response.status >= 500 || problem === null) {
-    throw unavailable(response.status)
-  }
-  throw new ApiError(problem.detail, problem.title, problem.detail, response.status)
-}
-
-async function readProblem(response: Response): Promise<ProblemDetails | null> {
-  try {
-    const body: unknown = await response.json()
-    if (typeof body !== 'object' || body === null) {
-      return null
-    }
-    const problem = body as Record<string, unknown>
-    const detail = typeof problem.detail === 'string' ? problem.detail : null
-    if (detail === null) {
-      return null
-    }
-    const title = typeof problem.title === 'string' ? problem.title : 'Error'
-    return { title, detail }
-  } catch {
-    return null
-  }
-}
-
-function unavailable(status: number): ApiError {
-  return new ApiError(UNAVAILABLE_MESSAGE, 'Service Unavailable', UNAVAILABLE_MESSAGE, status)
+function bookingRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const options: RequestOptions = { ...init, unavailableMessage: UNAVAILABLE_MESSAGE }
+  return request<T>(path, options)
 }
 
 function postJson(body: NewBooking | CardDetails): RequestInit {
@@ -114,17 +70,36 @@ function postJson(body: NewBooking | CardDetails): RequestInit {
 }
 
 export function createBooking(booking: NewBooking): Promise<Booking> {
-  return request<Booking>('/api/bookings', postJson(booking))
+  return bookingRequest<Booking>('/api/bookings', postJson(booking))
+}
+
+/**
+ * Books concrete seats (req 4.4). Like {@link createBooking} the customer name is not sent: the
+ * gateway forwards the verified identity, so `customerName` stays client-side only. A 409 means
+ * at least one seat is gone; its {@link UnavailableSeat} list is exposed on the rejected
+ * {@link ApiError} so the caller can drop those seats from the selection.
+ */
+export function createBookingWithSeats(
+  eventId: number,
+  _customerName: string,
+  seats: number[],
+): Promise<Booking> {
+  return bookingRequest<Booking>('/api/bookings', postJson({ eventId, seats }))
+}
+
+/** The calling customer's own bookings, newest first; legacy owner-less rows never appear. */
+export function fetchMyBookings(): Promise<Booking[]> {
+  return bookingRequest<Booking[]>('/api/bookings')
 }
 
 export function fetchBooking(id: number): Promise<Booking> {
-  return request<Booking>(`/api/bookings/${id}`)
+  return bookingRequest<Booking>(`/api/bookings/${id}`)
 }
 
 export function payBooking(id: number, card: CardDetails): Promise<PaymentResult> {
-  return request<PaymentResult>(`/api/bookings/${id}/payments`, postJson(card))
+  return bookingRequest<PaymentResult>(`/api/bookings/${id}/payments`, postJson(card))
 }
 
 export function cancelBooking(id: number): Promise<Booking> {
-  return request<Booking>(`/api/bookings/${id}/cancel`, { method: 'POST' })
+  return bookingRequest<Booking>(`/api/bookings/${id}/cancel`, { method: 'POST' })
 }

@@ -30,7 +30,9 @@ const hasEvents = computed(() => props.events !== undefined && props.events.leng
         {{ event.venue }}<br />
         {{ event.date }}<br />
         {{ formatPln(event.price) }}<br />
-        {{ event.availableTickets }} tickets available
+        {{ event.availableTickets }} tickets available<br />
+        <RouterLink class="book-link" :to="`/book/${event.id}`">Book</RouterLink>
+        <RouterLink class="seats-link" :to="`/events/${event.id}/seats`">Choose seats</RouterLink>
       </li>
     </ul>
     <button v-if="props.error" @click="emit('retry')">Retry</button>

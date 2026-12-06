@@ -23,20 +23,22 @@ class PaymentService {
 
     private static final String DECLINE_LAST4 = "0002";
 
-    private final BookingRepository bookingRepository;
+    private final BookingService bookingService;
     private final PaymentRepository paymentRepository;
+    private final SeatHoldCoordinator seatHoldCoordinator;
     private final Clock clock;
 
-    PaymentService(BookingRepository bookingRepository, PaymentRepository paymentRepository, Clock clock) {
-        this.bookingRepository = bookingRepository;
+    PaymentService(BookingService bookingService, PaymentRepository paymentRepository,
+                   SeatHoldCoordinator seatHoldCoordinator, Clock clock) {
+        this.bookingService = bookingService;
         this.paymentRepository = paymentRepository;
+        this.seatHoldCoordinator = seatHoldCoordinator;
         this.clock = clock;
     }
 
     @Transactional
-    PaymentResponse pay(long bookingId, PaymentRequest request) {
-        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
-                .orElseThrow(() -> new BookingNotFoundException(bookingId));
+    PaymentResponse pay(long bookingId, Long customerId, PaymentRequest request) {
+        Booking booking = bookingService.requireOwnedBooking(bookingId, customerId, true);
 
         guardReservation(booking);
 
@@ -53,6 +55,11 @@ class PaymentService {
                 null, bookingId, booking.getAmount(), status, LocalDateTime.now(clock), card.last4()));
 
         if (status == Payment.Status.SUCCESS) {
+            // Seats are sold before the booking is confirmed (req 5.3): when event-service refuses
+            // the sell, this transaction rolls back - the payment is not recorded either and the
+            // seats stay HELD. A DECLINED card never touches the seats, they are only freed by
+            // cancel or the expiry run (req 4.4).
+            seatHoldCoordinator.sell(booking);
             booking.setStatus(Booking.Status.CONFIRMED);
         }
 
@@ -62,9 +69,8 @@ class PaymentService {
     }
 
     @Transactional(readOnly = true)
-    List<PaymentResponse> history(long bookingId) {
-        bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new BookingNotFoundException(bookingId));
+    List<PaymentResponse> history(long bookingId, Long customerId) {
+        bookingService.requireOwnedBooking(bookingId, customerId, false);
         return paymentRepository.findByBookingId(bookingId).stream()
                 .map(PaymentResponse::from)
                 .toList();

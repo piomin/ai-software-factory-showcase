@@ -1,0 +1,174 @@
+package com.example.tickets.event;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=none")
+class OpenApiContractTest {
+
+    @Autowired
+    private WebApplicationContext webApplicationContext;
+
+    @MockitoBean
+    private EventRepository eventRepository;
+
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+    }
+
+    @Test
+    void apiDocs_returnsOpenApiDocumentListingEventPaths() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).contains("\"openapi\"");
+        assertThat(body).contains("/api/events");
+    }
+
+    @Test
+    void apiDocs_describesPublicEventFieldsAndTheNotReservableResponse() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).contains("\"city\"");
+        assertThat(body).contains("\"status\"");
+        assertThat(body).contains("\"enum\":[\"DRAFT\",\"PUBLISHED\",\"CANCELLED\",\"FINISHED\"]");
+        assertThat(body).contains("\"415\"");
+        assertThat(body).contains("Event is not reservable");
+    }
+
+    @Test
+    void apiDocs_listsSeatHoldEndpointsOfRunningService() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).contains("/api/events/{eventId}/seat-hold");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("\"SeatHoldRequest\"");
+        assertThat(body).contains("\"SeatHoldResponse\"");
+    }
+
+    @Test
+    void apiDocs_listsOrganizerCreateEventOperation() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events'].post")).isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events'].post.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events'].post.responses['403']")).isNotNull();
+        assertThat(body).contains("EventManagementResponse");
+    }
+
+    @Test
+    void apiDocs_listsOrganizerReadOperations() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/mine'].get")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].get")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].get.responses['404']"))
+                .isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/mine'].get.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat(body).contains("OwnerEventResponse");
+        assertThat(body).contains("\"capacity\"");
+        assertThat(body).contains("\"soldTickets\"");
+    }
+
+    @Test
+    void apiDocs_listsPublishOperationWithItsConflictResponse() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/publish'].post")).isNotNull();
+        for (String code : List.of("200", "400", "401", "403", "404", "409")) {
+            assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/publish'].post.responses['" + code + "']"))
+                    .as("response %s of POST /api/events/{id}/publish", code)
+                    .isNotNull();
+        }
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/{id}/publish'].post.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat((Object) JsonPath.read(body,
+                "$.paths['/api/events/{id}/publish'].post.responses['200'].content['application/json']")).isNotNull();
+    }
+
+    @Test
+    void apiDocs_listsEditAndDeleteManagementOperationsWithUpdateRequestSchema() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].put")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].delete")).isNotNull();
+        for (String code : List.of("200", "400", "401", "403", "404", "409")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{id}/management'].put.responses['" + code + "']"))
+                    .as("response %s of PUT /api/events/{id}/management", code)
+                    .isNotNull();
+        }
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].delete.responses['204']"))
+                .as("204 of DELETE /api/events/{id}/management")
+                .isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/{id}/management'].put.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+
+        assertThat(body).contains("\"EventUpdateRequest\"");
+        for (String field : List.of("name", "description", "venue", "city", "startsAt", "price", "capacity")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['EventUpdateRequest'].properties['" + field + "']"))
+                    .as("EventUpdateRequest.%s", field)
+                    .isNotNull();
+        }
+    }
+
+    @Test
+    void apiDocs_doesNotListUnknownPaths() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(body).doesNotContain("/api/unknown");
+    }
+
+    @Test
+    void apiDocs_unknownGroupIsNotServed() throws Exception {
+        int status = mockMvc.perform(get("/v3/api-docs/does-not-exist").accept(MediaType.APPLICATION_JSON))
+                .andReturn().getResponse().getStatus();
+
+        assertThat(status).isGreaterThanOrEqualTo(400);
+    }
+}

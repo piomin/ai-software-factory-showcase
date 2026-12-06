@@ -1,0 +1,452 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+import SeatMap from './SeatMap.vue'
+import { router, setupUnauthorizedRedirect } from '../router'
+import { resetAuth } from '../composables/useAuth'
+import type { Booking } from '../api/bookings'
+import type { Seat, SeatMap as SeatMapDto, SeatSector } from '../api/seats'
+
+const TOKEN_KEY = 'auth.token'
+const SEATS_PATH = '/api/events/7/seats'
+const BOOKINGS_PATH = '/api/bookings'
+const BOOKING_PATH = '/api/bookings/42'
+
+const sectors: SeatSector[] = [
+  { id: 1, name: 'Standard', price: 50 },
+  { id: 2, name: 'VIP', price: 129.99 },
+]
+
+function seat(
+  id: number,
+  sectorId: number,
+  sectorName: string,
+  row: string,
+  number: number,
+  status: Seat['status'],
+  price: number,
+): Seat {
+  return { id, sectorId, sectorName, row, number, status, price }
+}
+
+const standardFreeRowA = Array.from({ length: 8 }, (_, i) => seat(101 + i, 1, 'Standard', 'A', i + 1, 'FREE', 50))
+const standardFreeRowB = Array.from({ length: 8 }, (_, i) => seat(111 + i, 1, 'Standard', 'B', i + 1, 'FREE', 50))
+
+function seatMap(): SeatMapDto {
+  return {
+    eventId: 7,
+    sectors,
+    seats: [
+      ...standardFreeRowA,
+      ...standardFreeRowB,
+      seat(121, 1, 'Standard', 'C', 1, 'HELD', 50),
+      seat(122, 1, 'Standard', 'C', 2, 'SOLD', 50),
+      seat(201, 2, 'VIP', 'A', 1, 'FREE', 129.99),
+      seat(202, 2, 'VIP', 'A', 2, 'HELD', 129.99),
+      seat(203, 2, 'VIP', 'A', 3, 'SOLD', 129.99),
+    ],
+  }
+}
+
+const confirmed: Booking = {
+  id: 42,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 2,
+  status: 'PENDING_PAYMENT',
+  amount: 100,
+  expiresAt: '2025-07-20T10:15:00',
+}
+
+const seatBooking: Booking = {
+  ...confirmed,
+  seats: [
+    { seatId: 101, sectorName: 'Standard', row: 'A', number: 1, price: 50 },
+    { seatId: 201, sectorName: 'VIP', row: 'A', number: 1, price: 50 },
+  ],
+}
+
+interface Reply {
+  status: number
+  body?: unknown
+}
+
+function asResponse(status: number, body?: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => {
+      if (body === undefined) {
+        throw new SyntaxError('Unexpected end of JSON input')
+      }
+      return body
+    },
+  } as Response
+}
+
+/** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. */
+function mockEndpoints(replies: Record<string, Reply>): void {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+    const reply = replies[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
+    return asResponse(reply.status, reply.body)
+  })
+}
+
+function callsTo(method: string, path: string): number {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.filter(([input, init]) => String(input) === path && (init?.method ?? 'GET').toUpperCase() === method).length
+}
+
+async function signInAtSeatMap(): Promise<void> {
+  sessionStorage.clear()
+  sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
+  resetAuth()
+  setupUnauthorizedRedirect()
+  await router.replace('/events/7/seats')
+}
+
+function mountSeatMap() {
+  return mount(SeatMap, { global: { plugins: [router] } })
+}
+
+const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
+
+describe('SeatMap', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    sessionStorage.clear()
+    resetAuth()
+    setupUnauthorizedRedirect()
+    await router.replace('/')
+  })
+
+  it('renders every sector with its price and all seats grouped by row', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.findAll('.sector')).toHaveLength(2)
+    const text = normalize(wrapper.text())
+    expect(text).toContain('Standard')
+    expect(text).toContain('VIP')
+    expect(text).toContain('50,00 zł')
+    expect(text).toContain('129,99 zł')
+    expect(text).toContain('Row A')
+    expect(text).toContain('Row B')
+    expect(text).toContain('Row C')
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+    expect(wrapper.findAll('.seat--free')).toHaveLength(17)
+    expect(wrapper.findAll('.seat--held')).toHaveLength(2)
+    expect(wrapper.findAll('.seat--sold')).toHaveLength(2)
+  })
+
+  it('marks held and sold seats as disabled so they cannot be selected', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const held = wrapper.findAll('.seat--held')
+    const sold = wrapper.findAll('.seat--sold')
+    expect(held[0]?.attributes('disabled')).toBeDefined()
+    expect(sold[0]?.attributes('disabled')).toBeDefined()
+
+    await held[0]?.trigger('click')
+    await sold[0]?.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(normalize(wrapper.get('.total').text())).toContain('0,00 zł')
+  })
+
+  it('toggles a free seat on click and updates the summary total', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const first = wrapper.findAll('.seat--free')[0]
+    await first?.trigger('click')
+    await flushPromises()
+
+    expect(first?.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+    expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+
+    await first?.trigger('click')
+    await flushPromises()
+
+    expect(first?.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(normalize(wrapper.get('.total').text())).toContain('0,00 zł')
+  })
+
+  it('sums the prices of the selected seats from different sectors', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    const vip = wrapper.findAll('.seat--free').find((b) => (b.attributes('aria-label') ?? '').includes('VIP'))
+    await vip?.trigger('click')
+    await flushPromises()
+
+    expect(normalize(wrapper.get('.total').text())).toContain('179,99 zł')
+  })
+
+  it('disables the reserve button at 0 and at more than 10 selected seats', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const reserveButton = () => wrapper.get('button.reserve')
+    expect(reserveButton().attributes('disabled')).toBeDefined()
+
+    const free = wrapper.findAll('.seat--free')
+    for (let i = 0; i < 10; i += 1) {
+      await free[i]?.trigger('click')
+    }
+    await flushPromises()
+
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(10)
+    expect(reserveButton().attributes('disabled')).toBeUndefined()
+
+    await wrapper.findAll('.seat--free')[10]?.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(11)
+    expect(reserveButton().attributes('disabled')).toBeDefined()
+  })
+
+  it('reloads the seat map when the refresh button is clicked', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    vi.mocked(globalThis.fetch).mockClear()
+    await wrapper.get('button.refresh').trigger('click')
+    await flushPromises()
+
+    expect(callsTo('GET', SEATS_PATH)).toBe(1)
+  })
+
+  it('drops the conflicting seats and reloads the map when the booking answers 409', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 409,
+        body: {
+          title: 'Conflict',
+          detail: 'Some of the selected seats are no longer available',
+          status: 409,
+          unavailableSeats: [
+            { id: 101, sectorName: 'Standard', row: 'A', number: 1, status: 'SOLD' },
+            { id: 102, sectorName: 'Standard', row: 'A', number: 2, status: 'HELD' },
+          ],
+        },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+
+    vi.mocked(globalThis.fetch).mockClear()
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
+    const unavailable = wrapper.findAll('.unavailable-seat').map((li) => normalize(li.text()))
+    expect(unavailable).toHaveLength(2)
+    expect(unavailable.join(' ')).toContain('Standard, Row A, Seat 1')
+    expect(unavailable.join(' ')).toContain('Standard, Row A, Seat 2')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(callsTo('POST', BOOKINGS_PATH)).toBe(1)
+    expect(callsTo('GET', SEATS_PATH)).toBe(1)
+  })
+
+  it('shows the server message and keeps the selection when another booking failure occurs', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.reserve-error').text()).toBe('Booking is temporarily unavailable, please try again later')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+  })
+
+  it('shows the error and a retry when the seat map cannot be loaded (e.g. event not found)', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: {
+        status: 404,
+        body: { title: 'Not Found', detail: 'Event not found', status: 404 },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error').text()).toContain('Event not found')
+    expect(wrapper.find('button.retry').exists()).toBe(true)
+
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+    vi.mocked(globalThis.fetch).mockClear()
+    await wrapper.get('button.retry').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.findAll('.sector')).toHaveLength(2)
+  })
+
+  it('makes each seat a keyboard-reachable button whose label states sector, row, number, status and price', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const seat = wrapper.find('button.seat--free')
+    expect(seat.exists()).toBe(true)
+    const label = normalize(seat.attributes('aria-label') ?? '')
+    expect(label).toContain('Standard')
+    expect(label).toContain('Row A')
+    expect(label).toContain('Seat 1')
+    expect(label).toContain('Free')
+    expect(label).toContain('50,00 zł')
+
+    expect(seat.element.tagName).toBe('BUTTON')
+    expect(seat.attributes('aria-pressed')).toBe('false')
+
+    await seat.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(seat.attributes('aria-pressed')).toBe('true')
+    expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+
+    await seat.trigger('keydown', { key: ' ' })
+    await flushPromises()
+    expect(seat.attributes('aria-pressed')).toBe('false')
+  })
+
+  it('places the reservation and shows the booked seats of the fetched booking', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.get('#customer-name').setValue('Ada Lovelace')
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(callsTo('GET', BOOKING_PATH)).toBe(1)
+    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+    const seats = wrapper.findAll('.confirmation .booking-seat').map((li) => normalize(li.text()))
+    expect(seats).toHaveLength(2)
+    expect(seats[0]).toContain('Standard')
+    expect(seats[0]).toContain('Row A')
+    expect(seats[0]).toContain('Seat 1')
+    expect(seats[1]).toContain('VIP')
+    expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toContain('100,00 zł')
+    expect(wrapper.get('.confirmation .booking-expires').text()).toBe('2025-07-20T10:15:00')
+    expect(wrapper.get('.confirmation .reservation-link').attributes('href')).toBe('/bookings/42')
+  })
+
+  it('shows the ticket count for a legacy seat-less booking instead of an empty seat list', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: confirmed },
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: confirmed },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.get('#customer-name').setValue('Ada Lovelace')
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(0)
+    expect(wrapper.find('.confirmation .booking-seats').exists()).toBe(false)
+    expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('2 tickets')
+  })
+
+  it('keeps the confirmation from the created booking when the extra fetch fails', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+      [`GET ${BOOKING_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.get('#customer-name').setValue('Ada Lovelace')
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(2)
+    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+  })
+})

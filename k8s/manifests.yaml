@@ -134,72 +134,6 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: gateway
-  namespace: tickets
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: gateway
-  template:
-    metadata:
-      labels:
-        app: gateway
-    spec:
-      containers:
-        - name: gateway
-          image: gateway
-          ports:
-            - containerPort: 8080
-          env:
-            - name: SERVER_PORT
-              value: "8080"
-            - name: EVENT_SERVICE_URL
-              value: "http://event-service:8080"
-            - name: BOOKING_SERVICE_URL
-              value: "http://booking-service:8080"
-            - name: BP_JVM_VERSION
-              value: "25"
-          livenessProbe:
-            httpGet:
-              path: /actuator/health/liveness
-              port: 8080
-            initialDelaySeconds: 30
-            periodSeconds: 10
-          readinessProbe:
-            httpGet:
-              path: /actuator/health/readiness
-              port: 8080
-            initialDelaySeconds: 10
-            periodSeconds: 10
-          resources:
-            requests:
-              memory: "512Mi"
-              cpu: "250m"
-            limits:
-              memory: "1024Mi"
-              cpu: "500m"
-
----
-
-apiVersion: v1
-kind: Service
-metadata:
-  name: gateway
-  namespace: tickets
-spec:
-  selector:
-    app: gateway
-  ports:
-    - protocol: TCP
-      port: 8080
-      targetPort: 8080
-
----
-
-apiVersion: apps/v1
-kind: Deployment
-metadata:
   name: frontend
   namespace: tickets
 spec:
@@ -239,3 +173,161 @@ spec:
     - protocol: TCP
       port: 80
       targetPort: 80
+
+---
+
+# Shared login JWT signing key (issue #113 / #118), consumed by account-service (which issues the
+# tokens) and the gateway (which verifies them). The value below is a PLACEHOLDER that is not usable
+# for real traffic and must never be replaced by a committed value: create the real secret out of
+# band, for example
+#   kubectl -n tickets create secret generic account-jwt \
+#     --from-literal=ACCOUNT_JWT_SECRET="$(openssl rand -base64 48)"
+# Both consumers refuse to start with a blank secret, so forgetting this step fails fast.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: account-jwt
+  namespace: tickets
+type: Opaque
+stringData:
+  ACCOUNT_JWT_SECRET: REPLACE_ME_WITH_A_REAL_SECRET_CREATED_OUT_OF_BAND
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: account-service
+  namespace: tickets
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: account-service
+  template:
+    metadata:
+      labels:
+        app: account-service
+    spec:
+      containers:
+        - name: account-service
+          image: account-service
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: BP_JVM_VERSION
+              value: "25"
+            - name: ACCOUNT_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: account-jwt
+                  key: ACCOUNT_JWT_SECRET
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1024Mi"
+              cpu: "500m"
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: account-service
+  namespace: tickets
+spec:
+  selector:
+    app: account-service
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: tickets
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      containers:
+        - name: gateway
+          image: gateway
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: BP_JVM_VERSION
+              value: "25"
+            - name: EVENT_SERVICE_URL
+              value: "http://event-service:8080"
+            - name: BOOKING_SERVICE_URL
+              value: "http://booking-service:8080"
+            - name: ACCOUNT_SERVICE_URL
+              value: "http://account-service:8080"
+            - name: ACCOUNT_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: account-jwt
+                  key: ACCOUNT_JWT_SECRET
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1024Mi"
+              cpu: "500m"
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: tickets
+spec:
+  selector:
+    app: gateway
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
