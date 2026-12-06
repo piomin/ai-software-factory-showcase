@@ -4,16 +4,17 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingTest {
@@ -23,8 +24,8 @@ class GatewayRoutingTest {
 
     static {
         try {
-            EVENT_UPSTREAM = startUpstream("event");
-            BOOKING_UPSTREAM = startUpstream("booking");
+            EVENT_UPSTREAM = TestUpstreams.startUpstream("event");
+            BOOKING_UPSTREAM = TestUpstreams.startUpstream("booking");
         } catch (IOException e) {
             throw new IllegalStateException("Unable to start test upstreams", e);
         }
@@ -33,11 +34,14 @@ class GatewayRoutingTest {
     @LocalServerPort
     private int port;
 
+    @Value("${account.jwt.secret}")
+    private String jwtSecret;
+
     private WebTestClient client;
 
     @BeforeEach
     void setUp() {
-        client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
+        client = WebTestClient.bindToServer().baseUrl("http://" + TestUpstreams.host() + ":" + port).build();
     }
 
     @AfterAll
@@ -48,8 +52,8 @@ class GatewayRoutingTest {
 
     @DynamicPropertySource
     static void upstreamUrls(DynamicPropertyRegistry registry) {
-        registry.add("EVENT_SERVICE_URL", () -> "http://localhost:" + EVENT_UPSTREAM.getAddress().getPort());
-        registry.add("BOOKING_SERVICE_URL", () -> "http://localhost:" + BOOKING_UPSTREAM.getAddress().getPort());
+        registry.add("EVENT_SERVICE_URL", () -> TestUpstreams.url(EVENT_UPSTREAM));
+        registry.add("BOOKING_SERVICE_URL", () -> TestUpstreams.url(BOOKING_UPSTREAM));
     }
 
     @Test
@@ -64,10 +68,12 @@ class GatewayRoutingTest {
     @Test
     void routesBookingRequestsToBookingService() {
         client.get().uri("/api/bookings/42")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer "
+                        + TestUpstreams.token(jwtSecret, "42", Instant.now().plus(Duration.ofHours(1))))
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class)
-                .isEqualTo("booking:/api/bookings/42");
+                .isEqualTo("booking:/api/bookings/42|customer=42|email=ada@example.com|name=Ada Lovelace");
     }
 
     @Test
@@ -84,20 +90,5 @@ class GatewayRoutingTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.status").isEqualTo("UP");
-    }
-
-    private static HttpServer startUpstream(String prefix) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/", exchange -> {
-            String marker = prefix + ":" + exchange.getRequestURI().getPath();
-            byte[] bytes = marker.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "text/plain");
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (OutputStream body = exchange.getResponseBody()) {
-                body.write(bytes);
-            }
-        });
-        server.start();
-        return server;
     }
 }
