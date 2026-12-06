@@ -107,6 +107,25 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsPublishOperationWithItsConflictResponse() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/publish'].post")).isNotNull();
+        for (String code : List.of("200", "400", "401", "403", "404", "409")) {
+            assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/publish'].post.responses['" + code + "']"))
+                    .as("response %s of POST /api/events/{id}/publish", code)
+                    .isNotNull();
+        }
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/{id}/publish'].post.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat((Object) JsonPath.read(body,
+                "$.paths['/api/events/{id}/publish'].post.responses['200'].content['application/json']")).isNotNull();
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())

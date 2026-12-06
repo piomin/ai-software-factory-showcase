@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@link EventService} is imported, only the repository is mocked.
  */
 @WebMvcTest(EventManagementController.class)
-@Import({IdentityConfiguration.class, EventService.class})
+@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class})
 class EventManagementQueryTest {
 
     private static final String USER_ID_HEADER = "X-User-Id";

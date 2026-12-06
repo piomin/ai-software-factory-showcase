@@ -14,7 +14,9 @@ import org.springframework.context.annotation.Configuration;
  * is not on sale with 415; 1.2.0 adds {@code POST /api/events} with its identity headers
  * (issue #149); 1.3.0 adds the organizer read endpoints {@code GET /api/events/mine} and
  * {@code GET /api/events/{id}/management} and the sold / capacity ticket counters on the management
- * view (issue #158).
+ * view (issue #158); 1.4.0 adds {@code POST /api/events/{id}/publish} for organizers and the 409
+ * Problem Detail the central status guard answers for a transition the current event status does not
+ * allow (issue #163).
  */
 @Configuration
 class OpenApiConfiguration {
@@ -23,8 +25,8 @@ class OpenApiConfiguration {
     OpenAPI eventServiceOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("Event Service API")
-                .description("Events, organizer event creation, organizer event reads and internal ticket "
-                        + "reservation / release of event-service")
-                .version("1.3.0"));
+                .description("Events, organizer event creation, organizer event reads, organizer event publishing "
+                        + "and internal ticket reservation / release of event-service")
+                .version("1.4.0"));
     }
 }

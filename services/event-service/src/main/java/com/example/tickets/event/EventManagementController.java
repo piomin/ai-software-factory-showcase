@@ -135,4 +135,49 @@ class EventManagementController {
             @PathVariable long id) {
         return EventManagementResponse.from(eventService.ownedOrThrow(principal, id));
     }
+
+    @Operation(summary = "Publish a draft event",
+            description = "Requires the ORGANIZER role. Moves the caller's own event from DRAFT to PUBLISHED so it "
+                    + "appears in the public catalogue, which is only allowed while its start is still in the "
+                    + "future - a draft whose date already passed is refused with a 400 naming startsAt. Any other "
+                    + "status transition, i.e. publishing an event that is already PUBLISHED, CANCELLED or "
+                    + "FINISHED, is refused by the central status guard with a 409 Problem Detail naming the "
+                    + "current and the requested status. The write is guarded by the event's version column, so "
+                    + "the second of two parallel publishes also gets that 409. An event of another organizer, a "
+                    + "seeded event without an owner and an unknown id all answer the same 404.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "The event is now PUBLISHED",
+                            content = @Content(mediaType = "application/json",
+                                    schema = @Schema(implementation = EventManagementResponse.class))),
+                    @ApiResponse(responseCode = "400", description = "The event starts in the past, "
+                            + "the offending field is named in the errors map",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "409", description = "Publishing is not allowed from the current "
+                            + "status - currentStatus and requestedStatus in the body name the rejected transition - "
+                            + "or the event was published by a concurrent request, which is reported with the title "
+                            + "Conflict and without those two properties",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @PostMapping("/{id}/publish")
+    EventManagementResponse publishEvent(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal,
+            @PathVariable long id) {
+        return EventManagementResponse.from(eventService.publish(principal, id));
+    }
 }
