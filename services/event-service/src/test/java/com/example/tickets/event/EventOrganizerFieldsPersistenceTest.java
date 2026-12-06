@@ -27,14 +27,14 @@ class EventOrganizerFieldsPersistenceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void freshBuild_appliesAllMigrationsUpToV7() {
+    void freshBuild_appliesAllMigrationsUpToV8() {
         List<String> applied = entityManager
                 .createNativeQuery(
                         "SELECT \"version\" FROM \"flyway_schema_history\" "
                                 + "WHERE \"success\" = TRUE ORDER BY \"installed_rank\"")
                 .getResultList();
 
-        assertThat(applied).contains("1", "2", "3", "4", "5", "6", "7");
+        assertThat(applied).contains("1", "2", "3", "4", "5", "6", "7", "8");
     }
 
     @Test
@@ -49,8 +49,9 @@ class EventOrganizerFieldsPersistenceTest {
         assertThat(seeded).allSatisfy(event -> {
             assertThat(event.getStatus()).isEqualTo(EventStatus.PUBLISHED);
             assertThat(event.getOwnerId()).isNull();
-            assertThat(event.getCity()).isEmpty();
-            assertThat(event.getDescription()).isEmpty();
+            // V7 leaves both empty, V8 fills them with the public catalogue text.
+            assertThat(event.getCity()).isNotBlank();
+            assertThat(event.getDescription()).isNotBlank();
             assertThat(event.getCancelReason()).isNull();
             assertThat(event.isCancellationPending()).isFalse();
             assertThat(event.getStartsAt()).isNotNull();
@@ -95,5 +96,29 @@ class EventOrganizerFieldsPersistenceTest {
         assertThat(event.getCity()).isEmpty();
         assertThat(event.getDescription()).isEmpty();
         assertThat(event.getStartsAt()).isNull();
+    }
+
+    /**
+     * A draft shaped the way {@code EventService} creates one (issue #149) must stay invisible to the
+     * public queries of master and keep {@code date} in sync with {@code startsAt}.
+     */
+    @Test
+    void draftWithOwner_isHiddenFromPublicQueriesAndKeepsDateInSyncWithStartsAt() {
+        Event draft = new Event();
+        draft.setName("Rehearsal Night");
+        draft.setVenue("Basement Studio");
+        draft.setCity("Gdansk");
+        draft.setStartsAt(LocalDateTime.of(2026, 11, 13, 20, 0));
+        draft.setPrice(new BigDecimal("25.00"));
+        draft.setAvailableTickets(80);
+        draft.setStatus(EventStatus.DRAFT);
+        draft.setOwnerId(7L);
+
+        Event saved = eventRepository.saveAndFlush(draft);
+        entityManager.clear();
+
+        assertThat(saved.getDate()).isEqualTo(LocalDate.of(2026, 11, 13));
+        assertThat(eventRepository.findPublicEvents()).extracting(Event::getId).doesNotContain(saved.getId());
+        assertThat(eventRepository.findPublicById(saved.getId())).isEmpty();
     }
 }

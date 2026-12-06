@@ -17,6 +17,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/bookings")
@@ -25,13 +27,15 @@ class BookingController {
     private static final Duration PAYMENT_WINDOW = Duration.ofMinutes(15);
 
     private final BookingRepository bookingRepository;
+    private final BookingSeatRepository bookingSeatRepository;
     private final EventServiceClient eventServiceClient;
     private final BookingService bookingService;
     private final Clock clock;
 
-    BookingController(BookingRepository bookingRepository, EventServiceClient eventServiceClient,
-                      BookingService bookingService, Clock clock) {
+    BookingController(BookingRepository bookingRepository, BookingSeatRepository bookingSeatRepository,
+                      EventServiceClient eventServiceClient, BookingService bookingService, Clock clock) {
         this.bookingRepository = bookingRepository;
+        this.bookingSeatRepository = bookingSeatRepository;
         this.eventServiceClient = eventServiceClient;
         this.bookingService = bookingService;
         this.clock = clock;
@@ -39,11 +43,20 @@ class BookingController {
 
     @Operation(summary = "Create a booking for the authenticated customer",
             description = "The customer id and display name are taken from the identity headers "
-                    + "injected by the gateway; a request without X-Customer-Id is answered with 401.")
+                    + "injected by the gateway; a request without X-Customer-Id is answered with 401. "
+                    + "A reservation is either for concrete seats (seats, held atomically on "
+                    + "event-service) or for a plain ticket count (tickets); exactly one of the two "
+                    + "is required, both or neither is answered with 400.")
     @ApiResponse(responseCode = "201", description = "Reservation created, waiting for payment",
             headers = @Header(name = "Location", description = "URL of the new booking",
                     schema = @Schema(type = "string")),
             content = @Content(schema = @Schema(implementation = BookingResponse.class)))
+    @ApiResponse(responseCode = "400",
+            description = "seats and tickets were both provided or both left out, or the seat list is "
+                    + "empty, has more than 10 ids or contains a null seat id",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "At least one of the requested seats is no longer free",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @PostMapping
     ResponseEntity<BookingResponse> createBooking(
             @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
@@ -51,23 +64,32 @@ class BookingController {
             @Parameter(description = "Display name of the authenticated customer, set by the gateway")
             @RequestHeader(value = "X-Customer-Name", required = false) String customerName,
             @Valid @RequestBody BookingRequest request) {
-        eventServiceClient.reserveTickets(request.eventId(), request.tickets());
-        EventDetails event = eventServiceClient.getEvent(request.eventId());
+        requireSeatsXorTickets(request);
+
         LocalDateTime createdAt = LocalDateTime.now(clock);
+        Reservation reservation = reserve(request);
         Booking booking = new Booking(
                 null,
                 request.eventId(),
                 customerName != null ? customerName : "Customer " + customerId,
-                request.tickets(),
+                reservation.tickets(),
                 Booking.Status.PENDING_PAYMENT,
-                event.price().multiply(BigDecimal.valueOf(request.tickets())),
+                reservation.amount(),
                 createdAt,
                 createdAt.plus(PAYMENT_WINDOW));
         booking.setCustomerId(customerId);
         booking = bookingRepository.save(booking);
+
+        List<BookingSeat> bookedSeats = reservation.seats();
+        if (!bookedSeats.isEmpty()) {
+            Long bookingId = booking.getId();
+            bookedSeats.forEach(seat -> seat.setBookingId(bookingId));
+            bookingSeatRepository.saveAll(bookedSeats);
+        }
+
         return ResponseEntity.status(HttpStatus.CREATED)
                 .header("Location", "/api/bookings/" + booking.getId())
-                .body(BookingResponse.from(booking));
+                .body(BookingResponse.from(booking, bookedSeats));
     }
 
     @Operation(summary = "List the bookings of the calling customer, newest first",
@@ -79,8 +101,16 @@ class BookingController {
     List<BookingResponse> listMyBookings(
             @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
             @RequestHeader("X-Customer-Id") Long customerId) {
-        return bookingRepository.findByCustomerIdOrderByCreatedAtDesc(customerId).stream()
-                .map(BookingResponse::from)
+        List<Booking> bookings = bookingRepository.findByCustomerIdOrderByCreatedAtDesc(customerId);
+        if (bookings.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<BookingSeat>> seatsByBooking = bookingSeatRepository
+                .findByBookingIdInOrderByIdAsc(bookings.stream().map(Booking::getId).toList()).stream()
+                .collect(Collectors.groupingBy(BookingSeat::getBookingId));
+        return bookings.stream()
+                .map(booking -> BookingResponse.from(booking,
+                        seatsByBooking.getOrDefault(booking.getId(), List.of())))
                 .toList();
     }
 
@@ -101,7 +131,7 @@ class BookingController {
             @PathVariable long id,
             @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
             @RequestHeader("X-Customer-Id") Long customerId) {
-        return ResponseEntity.ok(BookingResponse.from(
+        return ResponseEntity.ok(toResponse(
                 bookingService.requireOwnedBooking(id, customerId, false)));
     }
 
@@ -124,6 +154,59 @@ class BookingController {
             @PathVariable long id,
             @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
             @RequestHeader("X-Customer-Id") Long customerId) {
-        return ResponseEntity.ok(BookingResponse.from(bookingService.cancel(id, customerId)));
+        return ResponseEntity.ok(toResponse(bookingService.cancel(id, customerId)));
+    }
+
+    /**
+     * A reservation is either seat-based or a plain ticket count, never both and never neither
+     * (req 4.4, assumption 5). Checked here because Bean Validation has no constraint spanning two
+     * fields; the per-field bounds (1..10 seats, 1..10 tickets) are still enforced by validation.
+     */
+    private static void requireSeatsXorTickets(BookingRequest request) {
+        if (request.seats() == null && request.tickets() == null) {
+            throw new InvalidBookingRequestException(
+                    "Provide either the seats to book or the number of tickets");
+        }
+        if (request.seats() != null && request.tickets() != null) {
+            throw new InvalidBookingRequestException(
+                    "Provide either the seats to book or the number of tickets, not both");
+        }
+    }
+
+    /**
+     * Takes the reservation on event-service: an atomic seat hold for a seat request, the ticket
+     * counter otherwise (assumption 5). Nothing is stored yet, so a rejection leaves no trace.
+     */
+    private Reservation reserve(BookingRequest request) {
+        if (request.seats() != null) {
+            SeatHoldResponse hold = eventServiceClient.holdSeats(request.eventId(), request.seats());
+            List<BookingSeat> seats = hold.seats().stream()
+                    .map(seat -> new BookingSeat(null, null, seat.id(), seat.sectorName(), seat.row(),
+                            seat.number(), seat.price(), hold.holdId()))
+                    .toList();
+            return new Reservation(seats.size(), hold.totalAmount(), seats);
+        }
+        eventServiceClient.reserveTickets(request.eventId(), request.tickets());
+        EventDetails event = eventServiceClient.getEvent(request.eventId());
+        return new Reservation(request.tickets(),
+                event.price().multiply(BigDecimal.valueOf(request.tickets())), List.of());
+    }
+
+    /** Booking plus its booked seats, read back for the responses that only have the booking. */
+    private BookingResponse toResponse(Booking booking) {
+        return BookingResponse.from(booking,
+                bookingSeatRepository.findByBookingIdOrderByIdAsc(booking.getId()));
+    }
+
+    /**
+     * What reserving the request on event-service produced.
+     *
+     * @param tickets ticket count to store: the seat count for a seat booking, the requested
+     *                count for a legacy one
+     * @param amount  what the customer has to pay - the hold total or price times tickets
+     * @param seats   rows to store for the booking, empty for a ticket-count booking; each of them
+     *                already carries the hold reference the response reports
+     */
+    private record Reservation(int tickets, BigDecimal amount, List<BookingSeat> seats) {
     }
 }

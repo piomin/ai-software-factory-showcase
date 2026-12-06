@@ -28,8 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice test of the OpenAPI contract of event-service. Springdoc is not part of the
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
-@WebMvcTest({EventController.class, EventManagementController.class})
-@Import({OpenApiConfiguration.class, IdentityConfiguration.class})
+@WebMvcTest({EventController.class, EventManagementController.class, SeatController.class})
+@Import({OpenApiConfiguration.class, IdentityConfiguration.class, TimeConfiguration.class})
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
 class OpenApiDocsEndpointTest {
@@ -49,6 +49,12 @@ class OpenApiDocsEndpointTest {
     private SeatRepository seatRepository;
 
     @MockitoBean
+    private SeatHoldService seatHoldService;
+
+    @MockitoBean
+    private EventAvailabilityService availabilityService;
+
+    @MockitoBean
     private EventService eventService;
 
     @Test
@@ -57,11 +63,30 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Event Service API\"");
-        assertThat(body).contains("\"version\":\"1.1.0\"");
+        assertThat(body).contains("\"version\":\"1.2.0\"");
         assertThat(body).contains("/api/events");
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
         assertThat(body).contains("/api/events/{id}/ticket-release");
+    }
+
+    @Test
+    void apiDocs_describesThePublicEventRepresentation() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("\"city\"");
+        assertThat(body).contains("\"description\"");
+        assertThat(body).contains("\"enum\":[\"DRAFT\",\"PUBLISHED\",\"CANCELLED\",\"FINISHED\"]");
+    }
+
+    @Test
+    void apiDocs_documentsThePublicFilteringAndTheNotReservableResponse() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("only PUBLISHED and FINISHED rows are returned");
+        assertThat(body).contains("same 404 Problem Detail as an unknown id");
+        assertThat(body).contains("\"415\"");
+        assertThat(body).contains("Event is not reservable");
     }
 
     @Test
@@ -101,6 +126,21 @@ class OpenApiDocsEndpointTest {
             assertThat(String.valueOf(response.get("content"))).as("problem+json body of %s", code)
                     .contains("application/problem+json");
         }
+    }
+
+    @Test
+    void apiDocs_listsSeatHoldEndpointsWithSchemas() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/events/{eventId}/seat-hold");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("\"SeatHoldRequest\"");
+        assertThat(body).contains("\"SeatHoldResponse\"");
+        assertThat(body).contains("\"SeatHoldSeatResponse\"");
+        assertThat(body).contains("\"holdId\"");
+        assertThat(body).contains("\"totalAmount\"");
+        assertThat(body).contains("\"seats\"");
     }
 
     @Test

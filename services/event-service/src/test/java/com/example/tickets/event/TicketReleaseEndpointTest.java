@@ -27,6 +27,9 @@ class TicketReleaseEndpointTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SeatRepository seatRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach

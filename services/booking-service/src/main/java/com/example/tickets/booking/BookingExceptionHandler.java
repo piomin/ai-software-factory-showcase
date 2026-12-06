@@ -75,6 +75,19 @@ class BookingExceptionHandler {
         return problemDetail;
     }
 
+    /**
+     * A request body that is well-formed but asks for seats and a ticket count at once, or for
+     * neither (req 4.4, assumption 5) - the either-or rule cannot be expressed as a Bean Validation
+     * constraint on the request record, so it is checked in the controller.
+     */
+    @ExceptionHandler(InvalidBookingRequestException.class)
+    ProblemDetail handleInvalidBookingRequest(InvalidBookingRequestException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());
+        problemDetail.setTitle("Invalid Booking Request");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     @ExceptionHandler(ConstraintViolationException.class)
     ProblemDetail handleConstraintViolation(ConstraintViolationException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());

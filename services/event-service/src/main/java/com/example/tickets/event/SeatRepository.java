@@ -1,12 +1,129 @@
 package com.example.tickets.event;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface SeatRepository extends JpaRepository<Seat, Long> {
 
     List<Seat> findByEventId(Long eventId);
 
+    List<Seat> findByIdIn(Collection<Long> ids);
+
     long countByEventIdAndStatus(Long eventId, SeatStatus status);
+
+    @Query("""
+            SELECT new com.example.tickets.event.SeatAvailability(
+                    s.eventId,
+                    COUNT(s.id),
+                    SUM(CASE WHEN s.status = :freeStatus THEN 1L ELSE 0L END))
+            FROM Seat s
+            WHERE s.eventId IN :eventIds
+            GROUP BY s.eventId
+            """)
+    List<SeatAvailability> countAvailabilityByEventIds(@Param("eventIds") Collection<Long> eventIds,
+                                                       @Param("freeStatus") SeatStatus freeStatus);
+
+    @Query("""
+            SELECT new com.example.tickets.event.SeatAvailability(
+                    s.eventId,
+                    COUNT(s.id),
+                    SUM(CASE WHEN s.status = :freeStatus THEN 1L ELSE 0L END))
+            FROM Seat s
+            WHERE s.eventId = :eventId
+            GROUP BY s.eventId
+            """)
+    Optional<SeatAvailability> countAvailabilityByEventId(@Param("eventId") Long eventId,
+                                                          @Param("freeStatus") SeatStatus freeStatus);
+
+    @Query("""
+            SELECT s.id FROM Seat s
+            WHERE s.eventId = :eventId AND s.status = :status AND s.holdReference IS NULL
+            ORDER BY s.id
+            """)
+    List<Long> findIdsByEventIdAndStatusWithoutHold(@Param("eventId") Long eventId,
+                                                    @Param("status") SeatStatus status,
+                                                    Pageable pageable);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Seat s SET s.status = :status WHERE s.id IN :ids")
+    int updateStatusByIds(@Param("ids") Collection<Long> ids, @Param("status") SeatStatus status);
+
+    long countByEventIdAndHoldReference(Long eventId, String holdReference);
+
+    /**
+     * Holds every requested seat of the event that is still FREE in one statement and returns how
+     * many rows it changed. The caller compares that count with the requested amount, so a seat
+     * taken by someone else in the meantime makes the whole hold roll back instead of being
+     * silently skipped.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE Seat s
+            SET s.status = SeatStatus.HELD, s.holdReference = :holdReference
+            WHERE s.eventId = :eventId AND s.id IN :seatIds AND s.status = SeatStatus.FREE
+            """)
+    int holdFreeSeats(Long eventId, Collection<Long> seatIds, String holdReference);
+
+    /**
+     * Frees the still HELD seats of a hold, dropping the hold reference. Seats that already moved
+     * on are left alone, which keeps a repeated release a no-op.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE Seat s
+            SET s.status = SeatStatus.FREE, s.holdReference = NULL
+            WHERE s.eventId = :eventId AND s.holdReference = :holdReference AND s.status = SeatStatus.HELD
+            """)
+    int releaseHeldSeatsOfHold(Long eventId, String holdReference);
+
+    /**
+     * Sells the still HELD seats of a hold; the row count lets the caller detect a hold whose
+     * seats are not all HELD anymore and roll back instead of selling half of them.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE Seat s
+            SET s.status = SeatStatus.SOLD
+            WHERE s.eventId = :eventId AND s.holdReference = :holdReference AND s.status = SeatStatus.HELD
+            """)
+    int sellHeldSeatsOfHold(Long eventId, String holdReference);
+
+    /**
+     * The requested seats this hold did not get: everything the bulk update left alone still
+     * carries a different hold reference (or none), and those are the seats that blocked the
+     * request. Read through a projection, so the statuses come from the database and not from
+     * entities loaded before the bulk update bypassed the persistence context.
+     */
+    @Query("""
+            SELECT NEW com.example.tickets.event.UnavailableSeat(s.id, sec.name, s.rowLabel, s.number, s.status)
+            FROM Seat s JOIN s.sector sec
+            WHERE s.eventId = :eventId AND s.id IN :seatIds
+              AND (s.holdReference IS NULL OR s.holdReference <> :holdReference)
+            ORDER BY s.id
+            """)
+    List<UnavailableSeat> findSeatsMissedByHold(Long eventId, Collection<Long> seatIds, String holdReference);
+
+    /**
+     * The seats just held by {@code holdReference}, used to build the hold response with the price
+     * of each seat coming from its sector.
+     */
+    @Query("""
+            SELECT NEW com.example.tickets.event.SeatHoldSeatResponse(s.id, sec.name, s.rowLabel, s.number, sec.price, s.status)
+            FROM Seat s JOIN s.sector sec
+            WHERE s.eventId = :eventId AND s.id IN :seatIds AND s.holdReference = :holdReference AND s.status = SeatStatus.HELD
+            ORDER BY s.id
+            """)
+    List<SeatHoldSeatResponse> findHeldSeatsOfHold(Long eventId, Collection<Long> seatIds, String holdReference);
 }

@@ -38,6 +38,9 @@ class OpenApiDocsEndpointTest {
     private BookingRepository bookingRepository;
 
     @MockitoBean
+    private BookingSeatRepository bookingSeatRepository;
+
+    @MockitoBean
     private EventServiceClient eventServiceClient;
 
     @MockitoBean
@@ -58,8 +61,9 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
-        // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id endpoints (#142).
-        assertThat(body).contains("\"version\":\"1.2.0\"");
+        // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id
+        // endpoints (#142); 1.3.0: booked seats and hold reference on bookings (#150).
+        assertThat(body).contains("\"version\":\"1.3.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
@@ -102,6 +106,25 @@ class OpenApiDocsEndpointTest {
                 .contains("404").contains("owned by another customer");
     }
 
+    /**
+     * The contract must show what a seat booking looks like (#150, req 4.4/4.5): the booked seats
+     * with their sector, row, number and price, the hold reference behind them, and a create
+     * request in which neither tickets nor seats is required on its own - the service insists that
+     * exactly one of them is present and answers 400 otherwise.
+     */
+    @Test
+    void apiDocs_documentsBookedSeatsAndHoldReference() throws Exception {
+        String body = apiDocs();
+
+        assertThat(schemaOf(body, "SeatResponse"))
+                .contains("\"seatId\"").contains("\"sectorName\"").contains("\"row\"")
+                .contains("\"number\"").contains("\"price\"");
+        assertThat(schemaOf(body, "BookingResponse"))
+                .contains("\"seats\"").contains("\"holdReference\"");
+        assertThat(requiredOf(body, "BookingRequest")).doesNotContain("tickets").doesNotContain("seats");
+        assertThat(operation(body, "/api/bookings", "post").toString()).contains("400");
+    }
+
     /** Raw JSON of one path+method operation, empty string when it is not in the document. */
     private com.fasterxml.jackson.databind.JsonNode operation(
             String body, String path, String method) throws Exception {
@@ -128,6 +151,15 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).doesNotContain("/api/bookings/{id}/refund");
         assertThat(body).doesNotContain("/api/events");
+    }
+
+    /** Names a request schema requires; both seats and tickets must stay optional (issue #150). */
+    private java.util.List<String> requiredOf(String body, String schemaName) throws Exception {
+        java.util.List<String> required = new java.util.ArrayList<>();
+        new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .path("components").path("schemas").path(schemaName).path("required")
+                .forEach(node -> required.add(node.asText()));
+        return required;
     }
 
     private String apiDocs() throws Exception {

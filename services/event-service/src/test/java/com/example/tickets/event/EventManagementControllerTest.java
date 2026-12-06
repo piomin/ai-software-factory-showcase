@@ -71,6 +71,9 @@ class EventManagementControllerTest {
     @MockitoBean
     private SeatRepository seatRepository;
 
+    @MockitoBean
+    private EventAvailabilityService availabilityService;
+
     @TestConfiguration
     static class FixedClockConfiguration {
 

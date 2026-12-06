@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import {
   ApiError,
@@ -10,6 +10,7 @@ import {
   type Booking,
   type PaymentResult,
 } from './bookings'
+import { registerAuthContext } from './http'
 
 const pendingBooking: Booking = {
   id: 42,
@@ -56,6 +57,10 @@ describe('bookings api client', () => {
     vi.restoreAllMocks()
   })
 
+  afterEach(() => {
+    registerAuthContext(null)
+  })
+
   describe('createBooking', () => {
     it('posts the booking without a customer name and returns the created booking', async () => {
       mockResponse(201, pendingBooking)
@@ -68,6 +73,26 @@ describe('bookings api client', () => {
       expect(init.method).toBe('POST')
       expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
       expect(init.body).toBe(JSON.stringify({ eventId: 7, tickets: 2 }))
+    })
+
+    it('never sends a customerName key: the owner comes from the caller identity', async () => {
+      mockResponse(201, pendingBooking)
+
+      await createBooking({ eventId: 7, tickets: 3 })
+
+      const body = JSON.parse(String(lastRequest().init.body)) as Record<string, unknown>
+      expect(Object.keys(body).sort()).toEqual(['eventId', 'tickets'])
+      expect(body).not.toHaveProperty('customerName')
+    })
+
+    it('sends the Bearer token of the signed-in customer on the booking call', async () => {
+      registerAuthContext({ getToken: () => 'jwt-signed-in' })
+      mockResponse(201, pendingBooking)
+
+      await createBooking({ eventId: 7, tickets: 2 })
+
+      const { init } = lastRequest()
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt-signed-in')
     })
   })
 
