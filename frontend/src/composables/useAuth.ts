@@ -33,6 +33,7 @@ export function useAuth() {
     login,
     logout,
     loadProfile,
+    setProfile,
     setOnUnauthorized,
   }
 }
@@ -70,6 +71,24 @@ export async function loadProfile(): Promise<Profile | null> {
   const loaded = await fetchProfile()
   storeProfile(loaded)
   return loaded
+}
+
+/**
+ * Publishes a profile that a call already returned (e.g. the response of a display-name change,
+ * req 6.2) into the shared session state, so the header shows it without another round-trip.
+ * Anything that is not a valid profile - or `null` to forget it - keeps the session consistent:
+ * invalid input is ignored instead of corrupting what is stored.
+ */
+export function setProfile(next: Profile | null): void {
+  if (next === null) {
+    storeProfile(null)
+    return
+  }
+  const valid = asProfile(next)
+  if (valid === null) {
+    return
+  }
+  storeProfile(valid)
 }
 
 /**
@@ -155,18 +174,22 @@ function readStoredProfile(): Profile | null {
     return null
   }
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) {
-      return null
-    }
-    const candidate = parsed as Record<string, unknown>
-    if (typeof candidate.email !== 'string' || typeof candidate.displayName !== 'string') {
-      return null
-    }
-    return { email: candidate.email, displayName: candidate.displayName }
+    return asProfile(JSON.parse(raw) as unknown)
   } catch {
     return null
   }
+}
+
+/** Narrows an unknown value to a profile, returning `null` when it does not look like one. */
+function asProfile(candidate: unknown): Profile | null {
+  if (typeof candidate !== 'object' || candidate === null) {
+    return null
+  }
+  const fields = candidate as Record<string, unknown>
+  if (typeof fields.email !== 'string' || typeof fields.displayName !== 'string') {
+    return null
+  }
+  return { email: fields.email, displayName: fields.displayName }
 }
 
 function sessionStore(): Storage | null {
