@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+import BookEvent from './BookEvent.vue'
+import { router, setupUnauthorizedRedirect } from '../router'
+import { resetAuth } from '../composables/useAuth'
+import type { Booking } from '../api/bookings'
+import type { Event } from '../api/events'
+
+const TOKEN_KEY = 'auth.token'
+const EVENT_PATH = '/api/events/7'
+const BOOKINGS_PATH = '/api/bookings'
+
+const event: Event = {
+  id: 7,
+  name: 'Jazz Evening',
+  venue: 'Blue Note Club',
+  date: '2025-07-20',
+  availableTickets: 200,
+  price: 129.99,
+}
+
+const pending: Booking = {
+  id: 42,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 3,
+  status: 'PENDING_PAYMENT',
+  amount: 389.97,
+  expiresAt: '2025-07-20T10:15:00',
+}
+
+interface Reply {
+  status: number
+  body?: unknown
+}
+
+function asResponse(status: number, body?: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => {
+      if (body === undefined) {
+        throw new SyntaxError('Unexpected end of JSON input')
+      }
+      return body
+    },
+  } as Response
+}
+
+/** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. */
+function mockEndpoints(replies: Record<string, Reply>): void {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+    const reply = replies[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
+    return asResponse(reply.status, reply.body)
+  })
+}
+
+function bodyOf(method: string, path: string): Record<string, unknown> {
+  const call = vi
+    .mocked(globalThis.fetch)
+    .mock.calls.find(([input, init]) => String(input) === path && (init?.method ?? 'GET').toUpperCase() === method)
+  if (call === undefined) {
+    throw new Error(`No ${method} ${path} call recorded`)
+  }
+  return JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>
+}
+
+function headerOf(method: string, path: string, header: string): string | null {
+  const call = vi
+    .mocked(globalThis.fetch)
+    .mock.calls.find(([input, init]) => String(input) === path && (init?.method ?? 'GET').toUpperCase() === method)
+  if (call === undefined) {
+    throw new Error(`No ${method} ${path} call recorded`)
+  }
+  return new Headers((call[1] as RequestInit).headers).get(header)
+}
+
+async function signInAtBookEvent(): Promise<void> {
+  sessionStorage.clear()
+  sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
+  resetAuth()
+  setupUnauthorizedRedirect()
+  await router.replace('/book/7')
+}
+
+function mountBookEvent() {
+  return mount(BookEvent, { global: { plugins: [router] } })
+}
+
+const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
+
+describe('BookEvent', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    sessionStorage.clear()
+    resetAuth()
+    setupUnauthorizedRedirect()
+    await router.replace('/')
+  })
+
+  it('shows the summary of the event being booked', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({ [`GET ${EVENT_PATH}`]: { status: 200, body: event } })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    expect(wrapper.get('.event-summary .event-name').text()).toBe('Jazz Evening')
+    expect(wrapper.get('.event-summary .event-venue').text()).toBe('Blue Note Club')
+    expect(wrapper.get('.event-summary .event-date').text()).toBe('2025-07-20')
+    expect(normalize(wrapper.get('.event-summary .event-price').text())).toBe('129,99 zł')
+  })
+
+  it('shows the availability message when the event cannot be loaded', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'event-service is down', status: 503 },
+      },
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error').text()).toBe('Event details are temporarily unavailable, please try again later')
+    expect(wrapper.find('.booking-form').exists()).toBe(false)
+  })
+
+  it('places the reservation and shows the returned status and ticket count', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: pending },
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    await wrapper.get('#tickets').setValue('3')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('3')
+    expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toBe('389,97 zł')
+    expect(wrapper.find('.booking-form').exists()).toBe(false)
+  })
+
+  it('posts only the event and the ticket count, with the Bearer token of the customer', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: pending },
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    await wrapper.get('#tickets').setValue('2')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(bodyOf('POST', BOOKINGS_PATH)).toEqual({ eventId: 7, tickets: 2 })
+    expect(bodyOf('POST', BOOKINGS_PATH)).not.toHaveProperty('customerName')
+    expect(headerOf('POST', BOOKINGS_PATH, 'Authorization')).toBe('Bearer jwt-signed-in')
+  })
+
+  it('refuses an out-of-range ticket count without calling the booking endpoint', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({ [`GET ${EVENT_PATH}`]: { status: 200, body: event } })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+    vi.mocked(globalThis.fetch).mockClear()
+
+    await wrapper.get('#tickets').setValue('11')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
+    expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
+  })
+
+  it('refuses a blank ticket count without calling the booking endpoint', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({ [`GET ${EVENT_PATH}`]: { status: 200, body: event } })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+    vi.mocked(globalThis.fetch).mockClear()
+
+    await wrapper.get('#tickets').setValue('')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
+    expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+  })
+
+  it('shows the server detail when the seats are already taken', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 409,
+        body: { title: 'Conflict', detail: 'Only 2 tickets left for this event', status: 409 },
+      },
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    await wrapper.get('#tickets').setValue('5')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('.submit-error').text()).toBe('Only 2 tickets left for this event')
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
+  })
+
+  it('sends a visitor back to the login screen when the booking call answers 401 (6.5)', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 401,
+        body: { title: 'Unauthorized', detail: 'Token expired', status: 401 },
+      },
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    await wrapper.get('#tickets').setValue('2')
+    await wrapper.get('form.booking-form').trigger('submit')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/book/7')
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
+  })
+})

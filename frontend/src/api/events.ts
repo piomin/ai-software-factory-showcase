@@ -18,3 +18,8 @@ export interface Event {
 export function fetchEvents(): Promise<Event[]> {
   return request<Event[]>('/api/events')
 }
+
+/** One published event by id; 404 for unknown or unpublished events (Problem Details). */
+export function fetchEvent(id: number): Promise<Event> {
+  return request<Event>(`/api/events/${id}`)
+}
