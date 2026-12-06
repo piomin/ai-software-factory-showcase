@@ -34,6 +34,36 @@ To run the same build locally:
 mvn -B verify
 ```
 
+## Deploy to Kubernetes
+
+`k8s/manifests.yaml` contains the `tickets` namespace and Deployments/Services for `event-service`, `account-service`, `booking-service`, `gateway` and `frontend`. The gateway is the only entry point the frontend talks to.
+
+The login JWT signing key is shared by `account-service` (issues tokens) and the gateway (verifies them) and is read from the `account-jwt` Secret through `secretKeyRef`. The manifest only carries a clearly labelled placeholder (`REPLACE_ME_WITH_A_REAL_SECRET_CREATED_OUT_OF_BAND`) that is not usable for real traffic — never commit a real value, and never put it in an `application.yml`/`.env` file.
+
+Before (or right after) deploying, create the real secret out of band:
+
+```bash
+kubectl create namespace tickets --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n tickets create secret generic account-jwt \
+  --from-literal=ACCOUNT_JWT_SECRET="$(openssl rand -base64 48)"
+```
+
+Both services fail fast on a blank secret, so skipping this step shows up immediately instead of silently weakening the tokens.
+
+Then deploy, either with Skaffold (builds the images from the local sources):
+
+```bash
+skaffold dev
+```
+
+or against pre-built images:
+
+```bash
+kubectl apply -f k8s/manifests.yaml
+```
+
+Event browsing stays available through the gateway when account-service is down: `GET /api/events` is public and the event-service Deployment carries no account-related configuration.
+
 ## Run
 
 ### Event Service
@@ -68,9 +98,10 @@ The `springdoc-openapi-starter-webmvc-ui` starter is bundled, so Swagger UI is s
 
 ## Database
 
-Both services use H2 in-memory databases with Flyway migrations:
+The services use H2 in-memory databases with Flyway migrations:
 
 - **event-service**: `jdbc:h2:mem:events`
 - **booking-service**: `jdbc:h2:mem:bookings`
+- **account-service**: `jdbc:h2:mem:accounts`
 
 Flyway automatically applies migrations on startup. To enable the H2 console for local debugging, set `spring.h2.console.enabled=true` in your `application.properties`.
