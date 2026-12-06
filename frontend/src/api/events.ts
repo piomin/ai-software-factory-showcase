@@ -1,3 +1,5 @@
+import { request } from './http'
+
 export interface Event {
   id: number
   name: string
@@ -7,10 +9,6 @@ export interface Event {
   price: number
 }
 
-export async function fetchEvents(): Promise<Event[]> {
-  const response = await fetch('/api/events')
-  if (!response.ok) {
-    throw new Error('Failed to fetch events')
-  }
-  return response.json()
+export function fetchEvents(): Promise<Event[]> {
+  return request<Event[]>('/api/events')
 }

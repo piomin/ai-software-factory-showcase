@@ -14,8 +14,9 @@ import java.util.List;
 
 /**
  * RFC 9457 responses for the account endpoints, mirroring {@code BookingExceptionHandler}. Rejected
- * values are reported as field + rule only: the registration and login payloads carry the raw
- * password, so echoing values (BookingExceptionHandler style) would leak it into the response (N1).
+ * values are reported as field + rule only: the registration, login and password change payloads
+ * carry raw passwords, so echoing values (BookingExceptionHandler style) would leak them into the
+ * response (N1).
  */
 @RestControllerAdvice
 class AccountExceptionHandler {
@@ -32,7 +33,7 @@ class AccountExceptionHandler {
     ProblemDetail handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());
         problemDetail.setTitle("Validation Error");
-        problemDetail.setDetail("Invalid registration request");
+        problemDetail.setDetail("Invalid request payload");
 
         List<FieldViolation> fieldErrors = new ArrayList<>();
         ex.getBindingResult().getFieldErrors().forEach(error ->
@@ -44,7 +45,8 @@ class AccountExceptionHandler {
 
     /**
      * Byte-identical for unknown e-mail and wrong password (req 2.3): one exception type handled in
-     * one place, with nothing request-specific in the body.
+     * one place, with nothing request-specific in the body. Also answers a missing or non-numeric
+     * X-Customer-Id header on the profile endpoints (issue #117), keeping that 401 in the same shape.
      */
     @ExceptionHandler(InvalidCredentialsException.class)
     ProblemDetail handleInvalidCredentials(InvalidCredentialsException ex) {
@@ -69,6 +71,27 @@ class AccountExceptionHandler {
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfterSeconds))
                 .body(problemDetail);
+    }
+
+    /** The gateway-forwarded id matches no account (issue #117). */
+    @ExceptionHandler(CustomerNotFoundException.class)
+    ProblemDetail handleCustomerNotFound(CustomerNotFoundException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.NOT_FOUND.value());
+        problemDetail.setTitle("Customer Not Found");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Authenticated caller failed the current-password check on a password change (issue #117):
+     * a wrong value, not invalid credentials, so it is a 403 and never reveals the stored hash.
+     */
+    @ExceptionHandler(WrongPasswordException.class)
+    ProblemDetail handleWrongPassword(WrongPasswordException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.FORBIDDEN.value());
+        problemDetail.setTitle("Wrong Password");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
     }
 
     record FieldViolation(String field, String message) {}
