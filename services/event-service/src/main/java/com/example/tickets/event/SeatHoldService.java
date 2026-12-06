@@ -1,0 +1,136 @@
+package com.example.tickets.event;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Owns every seat state change of an event: holding, releasing and selling. Each operation runs in
+ * one transaction around a single bulk statement, so a set of seats is never half held or half
+ * sold even when several callers race for the same seat.
+ */
+@Service
+class SeatHoldService {
+
+    private static final Logger log = LoggerFactory.getLogger(SeatHoldService.class);
+
+    private final EventRepository eventRepository;
+    private final SeatRepository seatRepository;
+    private final SeatHoldRepository seatHoldRepository;
+    private final Clock clock;
+
+    SeatHoldService(EventRepository eventRepository, SeatRepository seatRepository,
+                    SeatHoldRepository seatHoldRepository, Clock clock) {
+        this.eventRepository = eventRepository;
+        this.seatRepository = seatRepository;
+        this.seatHoldRepository = seatHoldRepository;
+        this.clock = clock;
+    }
+
+    /**
+     * Holds the requested seats atomically: one bulk update turns FREE seats into HELD and the
+     * affected row count has to match the request exactly, otherwise the transaction is rolled back
+     * and the seats that made it fail are reported.
+     */
+    @Transactional
+    SeatHoldResponse holdSeats(long eventId, List<Long> seatIds) {
+        eventRepository.findById(eventId)
+                .orElseThrow(() -> new EventNotFoundException(eventId));
+        rejectDuplicatedSeatIds(seatIds);
+        rejectSeatsOfOtherEvents(eventId, seatIds);
+
+        String holdId = UUID.randomUUID().toString();
+        int held = seatRepository.holdFreeSeats(eventId, seatIds, holdId);
+        if (held != seatIds.size()) {
+            List<UnavailableSeat> unavailable = seatRepository.findSeatsMissedByHold(eventId, seatIds, holdId);
+            log.info("Seat hold for event {} rejected: requested {}, updated {}, rolling back",
+                    eventId, seatIds.size(), held);
+            throw new SeatsUnavailableException(unavailable);
+        }
+
+        seatHoldRepository.save(new SeatHold(holdId, eventId, LocalDateTime.now(clock)));
+        List<SeatHoldSeatResponse> seats = seatRepository.findHeldSeatsOfHold(eventId, seatIds, holdId);
+        BigDecimal totalAmount = seats.stream()
+                .map(SeatHoldSeatResponse::price)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        log.info("Held {} seats of event {} under hold {}", seats.size(), eventId, holdId);
+        return new SeatHoldResponse(holdId, seats, totalAmount);
+    }
+
+    /**
+     * Frees the seats of a hold. A hold that is already released simply changes no rows, so a
+     * repeated call answers the same way; only a hold this service never issued is an error.
+     */
+    @Transactional
+    void releaseHold(long eventId, String holdId) {
+        requireHold(eventId, holdId);
+        int released = seatRepository.releaseHeldSeatsOfHold(eventId, holdId);
+        log.info("Released hold {} of event {}: {} seats freed", holdId, eventId, released);
+    }
+
+    /**
+     * Turns the HELD seats of a hold into SOLD, again only when every seat of the hold moves, so a
+     * seat can never be sold twice and a half-sold hold never survives the transaction.
+     */
+    @Transactional
+    void sellHold(long eventId, String holdId) {
+        requireHold(eventId, holdId);
+        long seatsOfHold = seatRepository.countByEventIdAndHoldReference(eventId, holdId);
+        int sold = seatRepository.sellHeldSeatsOfHold(eventId, holdId);
+        if (sold != seatsOfHold) {
+            log.info("Selling hold {} of event {} rejected: {} seats carry the hold, {} of them are HELD",
+                    holdId, eventId, seatsOfHold, sold);
+            throw new SeatHoldNotSellableException(holdId, seatsOfHold, sold);
+        }
+        log.info("Sold hold {} of event {}: {} seats", holdId, eventId, sold);
+    }
+
+    private void requireHold(long eventId, String holdId) {
+        seatHoldRepository.findById(holdId)
+                .filter(hold -> hold.getEventId().equals(eventId))
+                .orElseThrow(() -> new SeatHoldNotFoundException(holdId));
+    }
+
+    private void rejectDuplicatedSeatIds(List<Long> seatIds) {
+        Set<Long> seen = new LinkedHashSet<>();
+        List<Long> duplicates = new ArrayList<>();
+        for (Long seatId : seatIds) {
+            if (!seen.add(seatId)) {
+                duplicates.add(seatId);
+            }
+        }
+        if (!duplicates.isEmpty()) {
+            throw new InvalidSeatHoldRequestException("Seat ids may only be requested once: " + duplicates);
+        }
+    }
+
+    private void rejectSeatsOfOtherEvents(long eventId, List<Long> seatIds) {
+        Map<Long, Long> eventsBySeat = seatRepository.findByIdIn(seatIds).stream()
+                .collect(Collectors.toMap(Seat::getId, Seat::getEventId));
+        List<Long> unknown = seatIds.stream().filter(seatId -> !eventsBySeat.containsKey(seatId)).toList();
+        if (!unknown.isEmpty()) {
+            throw new InvalidSeatHoldRequestException("Seats do not exist: " + unknown);
+        }
+        List<Long> foreign = seatIds.stream()
+                .filter(seatId -> !eventsBySeat.get(seatId).equals(eventId))
+                .toList();
+        if (!foreign.isEmpty()) {
+            throw new InvalidSeatHoldRequestException("Seats belong to another event than " + eventId + ": " + foreign);
+        }
+    }
+}

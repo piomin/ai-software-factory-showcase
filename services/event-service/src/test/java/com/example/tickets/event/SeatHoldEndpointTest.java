@@ -1,0 +1,360 @@
+package com.example.tickets.event;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * End-to-end behaviour of the seat hold / release / sell endpoints against the migrated H2 database,
+ * so the atomicity rules - all seats of a request move together or none does - are exercised on a
+ * real schema instead of against mocks.
+ */
+@SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@TestPropertySource(properties =
+        "spring.datasource.url=jdbc:h2:mem:seathold;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000")
+class SeatHoldEndpointTest {
+
+    private static final String EVENT = "Rock Fest 2025";
+    private static final String OTHER_EVENT = "Jazz Evening";
+    private static final String UNKNOWN_HOLD = "00000000-0000-0000-0000-000000000000";
+
+    @Autowired
+    private WebApplicationContext webApplicationContext;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private EventRepository eventRepository;
+
+    @Autowired
+    private SectorRepository sectorRepository;
+
+    @Autowired
+    private SeatRepository seatRepository;
+
+    private MockMvc mockMvc;
+    private long eventId;
+    private long otherEventId;
+    private BigDecimal seatPrice;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+        eventId = eventIdByName(EVENT);
+        otherEventId = eventIdByName(OTHER_EVENT);
+        seatPrice = sectorRepository.findByEventId(eventId).getFirst().getPrice();
+    }
+
+    @AfterEach
+    void restoreSeededSeatState() {
+        jdbcTemplate.update("UPDATE seats SET status = 'FREE', hold_reference = NULL");
+        jdbcTemplate.update("DELETE FROM seat_holds");
+    }
+
+    @Test
+    void holdSeats_returnsHoldWithSeatsAndTotalAndMarksSeatsHeld() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 3);
+
+        MvcResult result = mockMvc.perform(hold(seatIds))
+                .andExpect(status().isCreated())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.holdId").isNotEmpty())
+                .andExpect(jsonPath("$.seats.length()").value(3))
+                .andExpect(jsonPath("$.seats[0].id").value(seatIds.get(0).intValue()))
+                .andExpect(jsonPath("$.seats[0].sectorName").value("Standard"))
+                .andExpect(jsonPath("$.seats[0].row").isNotEmpty())
+                .andExpect(jsonPath("$.seats[0].number").isNumber())
+                .andExpect(jsonPath("$.seats[0].price").value(closeTo(seatPrice.doubleValue(), 0.001)))
+                .andExpect(jsonPath("$.seats[0].status").value("HELD"))
+                .andExpect(jsonPath("$.totalAmount")
+                        .value(closeTo(seatPrice.multiply(BigDecimal.valueOf(3)).doubleValue(), 0.001)))
+                .andReturn();
+
+        String holdId = JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.holdId");
+        assertThat(holdId).isNotBlank();
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(3).allSatisfy(seat -> {
+            assertThat(seat.getStatus()).isEqualTo(SeatStatus.HELD);
+            assertThat(seat.getHoldReference()).isEqualTo(holdId);
+        });
+    }
+
+    @Test
+    void releaseHold_freesSeatsAndClearsHoldReference() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+
+        mockMvc.perform(post(holdPath(holdId, "release")))
+                .andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat -> {
+            assertThat(seat.getStatus()).isEqualTo(SeatStatus.FREE);
+            assertThat(seat.getHoldReference()).isNull();
+        });
+    }
+
+    @Test
+    void releaseHold_calledTwice_isIdempotentAndStillReturns204() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(seatIds)).allSatisfy(seat ->
+                assertThat(seat.getStatus()).isEqualTo(SeatStatus.FREE));
+    }
+
+    @Test
+    void sellHold_marksHeldSeatsSold() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat ->
+                assertThat(seat.getStatus()).isEqualTo(SeatStatus.SOLD));
+    }
+
+    @Test
+    void sellHold_afterSell_returns409AndLeavesSeatsSoldOnce() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+
+        mockMvc.perform(post(holdPath(holdId, "sell")))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Sellable"));
+
+        assertThat(seatRepository.findByIdIn(seatIds)).allSatisfy(seat ->
+                assertThat(seat.getStatus()).isEqualTo(SeatStatus.SOLD));
+    }
+
+    @Test
+    void sellHold_withSeatNoLongerHeld_returns409AndSellsNothing() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        jdbcTemplate.update("UPDATE seats SET status = 'SOLD' WHERE id = ?", seatIds.get(1));
+
+        mockMvc.perform(post(holdPath(holdId, "sell")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Sellable"));
+
+        assertThat(seatRepository.findByIdIn(List.of(seatIds.getFirst())).getFirst().getStatus())
+                .as("the seat that was still HELD is rolled back - a hold is never half sold")
+                .isEqualTo(SeatStatus.HELD);
+    }
+
+    @Test
+    void holdSeats_withAlreadyHeldSeat_returns409ListingOnlyThatSeatAndHoldsNothing() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 3);
+        long takenId = seatIds.get(1);
+        jdbcTemplate.update("UPDATE seats SET status = 'HELD', hold_reference = 'other-hold' WHERE id = ?", takenId);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Seats unavailable"))
+                .andExpect(jsonPath("$.detail").value(containsString("seat " + takenId)))
+                .andExpect(jsonPath("$.unavailableSeats.length()").value(1))
+                .andExpect(jsonPath("$.unavailableSeats[0].id").value((int) takenId))
+                .andExpect(jsonPath("$.unavailableSeats[0].sectorName").value("Standard"))
+                .andExpect(jsonPath("$.unavailableSeats[0].row").isNotEmpty())
+                .andExpect(jsonPath("$.unavailableSeats[0].number").isNumber())
+                .andExpect(jsonPath("$.unavailableSeats[0].status").value("HELD"));
+
+        assertThat(heldSeatsOutsideOtherHold()).isZero();
+        assertThat(seatRepository.findByIdIn(List.of(takenId)).getFirst().getHoldReference()).isEqualTo("other-hold");
+    }
+
+    @Test
+    void holdSeats_withAlreadySoldSeat_returns409ListingSoldSeatAndHoldsNothing() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        long soldId = seatIds.get(0);
+        jdbcTemplate.update("UPDATE seats SET status = 'SOLD', hold_reference = NULL WHERE id = ?", soldId);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.unavailableSeats.length()").value(1))
+                .andExpect(jsonPath("$.unavailableSeats[0].id").value((int) soldId))
+                .andExpect(jsonPath("$.unavailableSeats[0].status").value("SOLD"));
+
+        assertThat(heldSeatsOutsideOtherHold()).isZero();
+    }
+
+    @Test
+    void holdSeats_withDuplicatedSeatId_returns400AndHoldsNothing() throws Exception {
+        long seatId = seatIds(eventId, 1).getFirst();
+
+        mockMvc.perform(hold(List.of(seatId, seatId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.detail").value(containsString("only be requested once")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_withSeatOfAnotherEvent_returns400AndHoldsNothing() throws Exception {
+        long foreignSeatId = seatIds(otherEventId, 1).getFirst();
+
+        mockMvc.perform(hold(List.of(seatIds(eventId, 1).getFirst(), foreignSeatId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.detail").value(containsString("another event")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+        assertThat(countSeats(otherEventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_withUnknownSeatId_returns400AndHoldsNothing() throws Exception {
+        mockMvc.perform(hold(List.of(9_999_999L, seatIds(eventId, 1).getFirst())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.detail").value(containsString("do not exist")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_withMoreThanTenSeats_returns400() throws Exception {
+        mockMvc.perform(hold(seatIds(eventId, 11)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Bad Request"));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_withNoSeats_returns400() throws Exception {
+        mockMvc.perform(hold(List.of()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_unknownEvent_returns404() throws Exception {
+        mockMvc.perform(post("/api/events/999999/seat-hold")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(seatsJson(List.of(1L, 2L))))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"))
+                .andExpect(jsonPath("$.detail").value("Event not found for id: 999999"));
+    }
+
+    @Test
+    void releaseHold_unknownHold_returns404() throws Exception {
+        mockMvc.perform(post(holdPath(UNKNOWN_HOLD, "release")))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Found"));
+    }
+
+    @Test
+    void sellHold_unknownHold_returns404() throws Exception {
+        mockMvc.perform(post(holdPath(UNKNOWN_HOLD, "sell")))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Found"));
+    }
+
+    @Test
+    void releaseHold_ofAnotherEvent_returns404() throws Exception {
+        String holdId = holdSeats(seatIds(eventId, 1));
+
+        mockMvc.perform(post("/api/events/" + otherEventId + "/seat-holds/" + holdId + "/release"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Found"));
+
+        assertThat(seatRepository.findByIdIn(seatIds(eventId, 1)).getFirst().getStatus()).isEqualTo(SeatStatus.HELD);
+    }
+
+    private MockHttpServletRequestBuilder hold(List<Long> seatIds) {
+        return post("/api/events/" + eventId + "/seat-hold")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(seatsJson(seatIds));
+    }
+
+    private String seatsJson(List<Long> seatIds) {
+        return "{\"seats\":[" + seatIds.stream().map(String::valueOf).collect(Collectors.joining(",")) + "]}";
+    }
+
+    private String holdPath(String holdId, String action) {
+        return "/api/events/" + eventId + "/seat-holds/" + holdId + "/" + action;
+    }
+
+    private String holdSeats(List<Long> seatIds) throws Exception {
+        MvcResult result = mockMvc.perform(hold(seatIds))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.holdId");
+    }
+
+    private List<Long> seatIds(long eventId, int count) {
+        return seatRepository.findByEventId(eventId).stream()
+                .map(Seat::getId)
+                .sorted()
+                .limit(count)
+                .toList();
+    }
+
+    private long eventIdByName(String name) {
+        return eventRepository.findAll().stream()
+                .filter(event -> event.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected event '" + name + "' to be seeded by V2"))
+                .getId();
+    }
+
+    private long countSeats(long eventId, SeatStatus status) {
+        return seatRepository.countByEventIdAndStatus(eventId, status);
+    }
+
+    private long heldSeatsOutsideOtherHold() {
+        Long count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM seats
+                WHERE status <> 'FREE' AND hold_reference IS NOT NULL AND hold_reference <> 'other-hold'
+                """, Long.class);
+        return count == null ? 0 : count;
+    }
+}
