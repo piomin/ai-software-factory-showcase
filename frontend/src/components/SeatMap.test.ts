@@ -10,6 +10,7 @@ import type { Seat, SeatMap as SeatMapDto, SeatSector } from '../api/seats'
 const TOKEN_KEY = 'auth.token'
 const SEATS_PATH = '/api/events/7/seats'
 const BOOKINGS_PATH = '/api/bookings'
+const BOOKING_PATH = '/api/bookings/42'
 
 const sectors: SeatSector[] = [
   { id: 1, name: 'Standard', price: 50 },
@@ -56,6 +57,14 @@ const confirmed: Booking = {
   status: 'PENDING_PAYMENT',
   amount: 100,
   expiresAt: '2025-07-20T10:15:00',
+}
+
+const seatBooking: Booking = {
+  ...confirmed,
+  seats: [
+    { seatId: 101, sectorName: 'Standard', row: 'A', number: 1, price: 50 },
+    { seatId: 201, sectorName: 'VIP', row: 'A', number: 1, price: 50 },
+  ],
 }
 
 interface Reply {
@@ -353,11 +362,12 @@ describe('SeatMap', () => {
     expect(seat.attributes('aria-pressed')).toBe('false')
   })
 
-  it('places the reservation and shows the confirmation', async () => {
+  it('places the reservation and shows the booked seats of the fetched booking', async () => {
     await signInAtSeatMap()
     mockEndpoints({
       [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
-      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: confirmed },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
     })
 
     const wrapper = mountSeatMap()
@@ -371,8 +381,72 @@ describe('SeatMap', () => {
 
     await wrapper.get('button.reserve').trigger('click')
     await flushPromises()
+    await flushPromises()
 
+    expect(callsTo('GET', BOOKING_PATH)).toBe(1)
     expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+    const seats = wrapper.findAll('.confirmation .booking-seat').map((li) => normalize(li.text()))
+    expect(seats).toHaveLength(2)
+    expect(seats[0]).toContain('Standard')
+    expect(seats[0]).toContain('Row A')
+    expect(seats[0]).toContain('Seat 1')
+    expect(seats[1]).toContain('VIP')
     expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toContain('100,00 zł')
+    expect(wrapper.get('.confirmation .booking-expires').text()).toBe('2025-07-20T10:15:00')
+    expect(wrapper.get('.confirmation .reservation-link').attributes('href')).toBe('/bookings/42')
+  })
+
+  it('shows the ticket count for a legacy seat-less booking instead of an empty seat list', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: confirmed },
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: confirmed },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.get('#customer-name').setValue('Ada Lovelace')
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(0)
+    expect(wrapper.find('.confirmation .booking-seats').exists()).toBe(false)
+    expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('2 tickets')
+  })
+
+  it('keeps the confirmation from the created booking when the extra fetch fails', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+      [`GET ${BOOKING_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.get('#customer-name').setValue('Ada Lovelace')
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(2)
+    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
   })
 })
