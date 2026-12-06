@@ -21,8 +21,8 @@ import java.util.List;
  * {@code com.sun.net.httpserver} upstreams and login-token helpers shared by the gateway tests.
  *
  * <p>An upstream answers {@code <prefix>:<request path>} and, when the gateway forwarded the
- * identity headers, appends {@code |customer=<id>|email=<email>|name=<name>} so tests can assert
- * which identity arrived.
+ * identity headers, appends {@code |customer=<id>|email=<email>|name=<name>|user=<userId>|role=<role>}
+ * (only the labels actually present) so tests can assert which identity arrived.
  *
  * <p>Which loopback address actually works is environment specific (some sandboxes refuse IPv4
  * loopback connections), so the bind address and the host the tests and the gateway connect with
@@ -58,6 +58,8 @@ final class TestUpstreams {
             appendIdentity(marker, "customer", exchange.getRequestHeaders().getFirst("X-Customer-Id"));
             appendIdentity(marker, "email", exchange.getRequestHeaders().getFirst("X-Customer-Email"));
             appendIdentity(marker, "name", exchange.getRequestHeaders().getFirst("X-Customer-Name"));
+            appendIdentity(marker, "user", exchange.getRequestHeaders().getFirst("X-User-Id"));
+            appendIdentity(marker, "role", exchange.getRequestHeaders().getFirst("X-User-Role"));
             byte[] bytes = marker.toString().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/plain");
             exchange.sendResponseHeaders(200, bytes.length);
@@ -71,9 +73,15 @@ final class TestUpstreams {
 
     /**
      * A token shaped like the one account-service issues on login: {@code sub} plus email/displayName.
-     * A {@code null} customer id leaves the subject out, which the gateway must reject.
+     * A {@code null} customer id leaves the subject out, which the gateway must reject. Tokens
+     * issued today carry no {@code role} claim, so this variant forwards no {@code X-User-Role}.
      */
     static String token(String secret, String customerId, Instant expiresAt) {
+        return token(secret, customerId, null, expiresAt);
+    }
+
+    /** Same token with a {@code role} claim; a {@code null} role leaves the claim out. */
+    static String token(String secret, String customerId, String role, Instant expiresAt) {
         SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         JwtBuilder builder = Jwts.builder()
                 .claim("email", "ada@example.com")
@@ -82,6 +90,9 @@ final class TestUpstreams {
                 .expiration(Date.from(expiresAt));
         if (customerId != null) {
             builder.subject(customerId);
+        }
+        if (role != null) {
+            builder.claim("role", role);
         }
         return builder.signWith(key).compact();
     }

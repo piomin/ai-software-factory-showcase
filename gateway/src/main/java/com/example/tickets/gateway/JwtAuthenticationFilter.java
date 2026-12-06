@@ -28,23 +28,29 @@ import java.util.Locale;
 /**
  * Verifies the login JWT of every non-public request at the gateway (issue #118, requirements
  * 3.1-3.4) and forwards the caller's identity to the routed service in {@code X-Customer-Id},
- * {@code X-Customer-Email} and {@code X-Customer-Name}.
+ * {@code X-Customer-Email}, {@code X-Customer-Name} and, as of issue #143 (requirements 1.2 and
+ * 1.4), {@code X-User-Id} and {@code X-User-Role}.
  *
  * <p>Tokens are the ones account-service issues on login (issue #113), so verification is
- * signature + {@code exp} only with the shared HMAC key; a missing, malformed, expired or
- * foreign-signed token is answered with 401 straight from the gateway and the request is never
- * forwarded. Client-supplied identity headers are always dropped first, so the identity cannot be
- * spoofed (also on public routes, where no identity is forwarded at all). No service database is
- * touched (N3) and no state is kept in the gateway (N4).
+ * signature + {@code exp} only with the shared HMAC key and never a call to account-service per
+ * request (N5); a missing, malformed, expired or foreign-signed token is answered with 401
+ * (RFC 9457) straight from the gateway and the request is never forwarded. Client-supplied identity
+ * headers are always dropped first, so the identity cannot be spoofed (also on public routes, where
+ * no identity is forwarded at all). The role is taken from the token's {@code role} claim and
+ * forwarded only when present; deciding what a role may do stays inside the owning service.
+ * No service database is touched (N3) and no state is kept in the gateway (N4).
  */
 class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     static final String CUSTOMER_ID_HEADER = "X-Customer-Id";
     static final String CUSTOMER_EMAIL_HEADER = "X-Customer-Email";
     static final String CUSTOMER_NAME_HEADER = "X-Customer-Name";
+    static final String USER_ID_HEADER = "X-User-Id";
+    static final String USER_ROLE_HEADER = "X-User-Role";
 
-    private static final List<String> IDENTITY_HEADERS =
-            List.of(CUSTOMER_ID_HEADER, CUSTOMER_EMAIL_HEADER, CUSTOMER_NAME_HEADER);
+    private static final List<String> IDENTITY_HEADERS = List.of(
+            CUSTOMER_ID_HEADER, CUSTOMER_EMAIL_HEADER, CUSTOMER_NAME_HEADER, USER_ID_HEADER, USER_ROLE_HEADER);
+    private static final String ROLE_CLAIM = "role";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
     private static final PathPatternParser PATTERN_PARSER = new PathPatternParser();
@@ -84,7 +90,7 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
         if (claims.getSubject() == null || claims.getSubject().isBlank()) {
             log.debug("Rejected token without a subject for {} {}", request.getMethod(), request.getPath());
-            return unauthorized(exchange, "The token has no customer id");
+            return unauthorized(exchange, "The token has no subject");
         }
         return chain.filter(forwardIdentity(exchange, claims));
     }
@@ -108,6 +114,7 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         String customerId = claims.getSubject();
         String email = claims.get("email", String.class);
         String displayName = claims.get("displayName", String.class);
+        String role = claims.get(ROLE_CLAIM, String.class);
         return exchange.mutate().request(builder -> builder.headers(headers -> {
             IDENTITY_HEADERS.forEach(headers::remove);
             headers.set(CUSTOMER_ID_HEADER, customerId);
@@ -116,6 +123,10 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             }
             if (displayName != null) {
                 headers.set(CUSTOMER_NAME_HEADER, toHeaderValue(displayName));
+            }
+            headers.set(USER_ID_HEADER, customerId);
+            if (role != null && !role.isBlank()) {
+                headers.set(USER_ROLE_HEADER, toHeaderValue(role.trim()));
             }
         })).build();
     }
