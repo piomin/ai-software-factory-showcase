@@ -28,6 +28,39 @@ class EventExceptionHandler {
         return problemDetail;
     }
 
+    @ExceptionHandler(SeatHoldNotFoundException.class)
+    ProblemDetail handleSeatHoldNotFoundException(SeatHoldNotFoundException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.NOT_FOUND.value());
+        problemDetail.setTitle("Seat Hold Not Found");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(SeatsUnavailableException.class)
+    ProblemDetail handleSeatsUnavailableException(SeatsUnavailableException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Seats unavailable");
+        problemDetail.setDetail(ex.getMessage());
+        problemDetail.setProperty("unavailableSeats", ex.getUnavailableSeats());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(SeatHoldNotSellableException.class)
+    ProblemDetail handleSeatHoldNotSellableException(SeatHoldNotSellableException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Seat Hold Not Sellable");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(InvalidSeatHoldRequestException.class)
+    ProblemDetail handleInvalidSeatHoldRequestException(InvalidSeatHoldRequestException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST.value());
+        problemDetail.setTitle("Bad Request");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail handleMethodArgumentNotValidException(MethodArgumentNotValidException ex) {
         Map<String, String> errors = new LinkedHashMap<>();

@@ -36,7 +36,7 @@ class SeatingPlanMigrationTest {
 
             JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
 
-            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 
             List<Map<String, Object>> plans = jdbc.queryForList("""
                     SELECT e.name,

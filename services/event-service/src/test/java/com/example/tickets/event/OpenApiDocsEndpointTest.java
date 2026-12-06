@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice test of the OpenAPI contract of event-service. Springdoc is not part of the
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
-@WebMvcTest(EventController.class)
+@WebMvcTest({EventController.class, SeatController.class})
 @Import(OpenApiConfiguration.class)
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
@@ -35,6 +35,9 @@ class OpenApiDocsEndpointTest {
 
     @MockitoBean
     private EventRepository eventRepository;
+
+    @MockitoBean
+    private SeatHoldService seatHoldService;
 
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
@@ -47,6 +50,21 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
         assertThat(body).contains("/api/events/{id}/ticket-release");
+    }
+
+    @Test
+    void apiDocs_listsSeatHoldEndpointsWithSchemas() throws Exception {
+        String body = apiDocs();
+
+        assertThat(body).contains("/api/events/{eventId}/seat-hold");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("\"SeatHoldRequest\"");
+        assertThat(body).contains("\"SeatHoldResponse\"");
+        assertThat(body).contains("\"SeatHoldSeatResponse\"");
+        assertThat(body).contains("\"holdId\"");
+        assertThat(body).contains("\"totalAmount\"");
+        assertThat(body).contains("\"seats\"");
     }
 
     @Test
