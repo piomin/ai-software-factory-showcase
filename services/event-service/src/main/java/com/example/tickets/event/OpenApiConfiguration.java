@@ -12,7 +12,9 @@ import org.springframework.context.annotation.Configuration;
  * contract. 1.1.0 added city, description and status to the public event representation, restricted
  * the public endpoints to published and finished events and answers a reservation of an event that
  * is not on sale with 415; 1.2.0 adds {@code POST /api/events} with its identity headers
- * (issue #149).
+ * (issue #149); 1.3.0 adds the organizer read endpoints {@code GET /api/events/mine} and
+ * {@code GET /api/events/{id}/management} and the sold / capacity ticket counters on the management
+ * view (issue #158).
  */
 @Configuration
 class OpenApiConfiguration {
@@ -21,8 +23,8 @@ class OpenApiConfiguration {
     OpenAPI eventServiceOpenApi() {
         return new OpenAPI().info(new Info()
                 .title("Event Service API")
-                .description("Events, organizer event creation and internal ticket reservation / release "
-                        + "of event-service")
-                .version("1.2.0"));
+                .description("Events, organizer event creation, organizer event reads and internal ticket "
+                        + "reservation / release of event-service")
+                .version("1.3.0"));
     }
 }

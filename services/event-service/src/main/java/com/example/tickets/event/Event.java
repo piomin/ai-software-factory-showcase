@@ -29,6 +29,13 @@ public class Event {
 
     private int availableTickets;
 
+    /**
+     * Tickets sold so far. Together with {@link #availableTickets} it forms the event capacity
+     * (issue #158); both columns are moved together by the atomic reservation / release updates so
+     * the sum never drifts.
+     */
+    private int soldTickets;
+
     @Column(precision = 10, scale = 2)
     private BigDecimal price;
 
@@ -188,6 +195,14 @@ public class Event {
         this.availableTickets = availableTickets;
     }
 
+    public int getSoldTickets() {
+        return soldTickets;
+    }
+
+    public void setSoldTickets(int soldTickets) {
+        this.soldTickets = soldTickets;
+    }
+
     public BigDecimal getPrice() {
         return price;
     }
@@ -205,6 +220,7 @@ public class Event {
                 ", date=" + date +
                 ", version=" + version +
                 ", availableTickets=" + availableTickets +
+                ", soldTickets=" + soldTickets +
                 ", price=" + price +
                 ", status=" + status +
                 ", startsAt=" + startsAt +

@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Write side of events, used by organizer endpoints (issue #149). Drafts are created here: the
@@ -54,5 +55,24 @@ class EventService {
         log.info("Created draft event {} with capacity {} for organizer {}",
                 saved.getId(), request.capacity(), principal.userId());
         return saved;
+    }
+
+    /**
+     * Every event owned by {@code principal}, in any status, newest first (issue #158, req 4.1).
+     */
+    @Transactional(readOnly = true)
+    List<Event> listOwned(AuthenticatedPrincipal principal) {
+        return eventRepository.findOwnedEvents(principal.userId());
+    }
+
+    /**
+     * The owned event {@code id} or, for a foreign owner, a seeded row without an owner and an
+     * unknown id alike, the very same {@link EventNotFoundException} so the three cases cannot be
+     * told apart from the response (issue #158, req 4.3).
+     */
+    @Transactional(readOnly = true)
+    Event ownedOrThrow(AuthenticatedPrincipal principal, long id) {
+        return eventRepository.findOwnedById(id, principal.userId())
+                .orElseThrow(() -> new EventNotFoundException(id));
     }
 }

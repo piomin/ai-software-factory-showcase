@@ -36,7 +36,7 @@ class SeatingPlanMigrationTest {
 
             JdbcTemplate jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
 
-            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+            assertThat(appliedVersions(flyway)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
 
             // V6 generates the default plans for the events that exist when it runs, i.e. the three
             // rows seeded by V2; the public catalogue fixtures added by V8 are not bookable and

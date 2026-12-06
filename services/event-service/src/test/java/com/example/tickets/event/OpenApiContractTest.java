@@ -89,6 +89,24 @@ class OpenApiContractTest {
     }
 
     @Test
+    void apiDocs_listsOrganizerReadOperations() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/mine'].get")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].get")).isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/management'].get.responses['404']"))
+                .isNotNull();
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/mine'].get.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat(body).contains("OwnerEventResponse");
+        assertThat(body).contains("\"capacity\"");
+        assertThat(body).contains("\"soldTickets\"");
+    }
+
+    @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
