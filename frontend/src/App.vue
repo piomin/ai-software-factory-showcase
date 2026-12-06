@@ -1,19 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import EventList from './components/EventList.vue'
-import { useEventList } from './composables/useEventList'
-
-const { events, loading, error, loadEvents } = useEventList()
-
-onMounted(() => {
-  loadEvents()
-})
+import Header from './components/Header.vue'
 </script>
 
 <template>
   <div id="app">
-    <h1>Ticket Booking</h1>
-    <EventList :events="events" :loading="loading" :error="error" @retry="loadEvents" />
+    <Header />
+    <RouterView />
   </div>
 </template>
 
