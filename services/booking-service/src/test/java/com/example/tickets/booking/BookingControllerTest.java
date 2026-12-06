@@ -248,6 +248,7 @@ class BookingControllerTest {
                 result.getResponse().getContentAsString(), "$.id")).longValue();
 
         mockMvc.perform(get("/api/bookings/" + id)
+                        .header(CUSTOMER_ID, 9)
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id))
@@ -260,33 +261,79 @@ class BookingControllerTest {
                 .andExpect(jsonPath("$.expiresAt").value(FIXED_EXPIRES_AT));
     }
 
+    /**
+     * Negative case (issue #142): a booking written before ownership existed (customer id NULL)
+     * has no owner, so nobody can read it - the answer is the same 404 as for an unknown id.
+     */
     @Test
-    void getBooking_legacyConfirmedWithoutAmount_returns200() throws Exception {
+    void getBooking_legacyConfirmedWithoutOwner_returns404ForEveryone() throws Exception {
         Booking legacy = bookingRepository.save(
                 new Booking(null, 42L, "Legacy User", 5, Booking.Status.CONFIRMED));
 
         mockMvc.perform(get("/api/bookings/" + legacy.getId())
+                        .header(CUSTOMER_ID, 77)
                         .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(legacy.getId()))
-                .andExpect(jsonPath("$.eventId").value(42))
-                .andExpect(jsonPath("$.customerId").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.customerName").value("Legacy User"))
-                .andExpect(jsonPath("$.tickets").value(5))
-                .andExpect(jsonPath("$.status").value("CONFIRMED"))
-                .andExpect(jsonPath("$.amount").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.expiresAt").value(org.hamcrest.Matchers.nullValue()));
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Booking Not Found"))
+                .andExpect(jsonPath("$.detail").value("Booking not found for id: " + legacy.getId()));
     }
 
     @Test
     void getBooking_notFound_returns404() throws Exception {
         mockMvc.perform(get("/api/bookings/999")
+                        .header(CUSTOMER_ID, 7)
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.title").value("Booking Not Found"))
                 .andExpect(jsonPath("$.detail").value("Booking not found for id: 999"));
+    }
+
+    /**
+     * Negative case (req 3.4, issue #142): a booking owned by another customer is answered with
+     * the very same 404 Problem Details an unknown id produces - title, status and the id-only
+     * detail format are identical, so the existence of the row is not leaked.
+     */
+    @Test
+    void getBooking_otherCustomer_returns404IdenticalToUnknownId() throws Exception {
+        Booking owned = saveOwnedBooking(40L, "Owner", LocalDateTime.of(2026, 1, 1, 9, 0));
+
+        MvcResult foreign = mockMvc.perform(get("/api/bookings/" + owned.getId())
+                        .header(CUSTOMER_ID, 41)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andReturn();
+        MvcResult unknown = mockMvc.perform(get("/api/bookings/876543")
+                        .header(CUSTOMER_ID, 41)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andReturn();
+
+        var foreignBody = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(foreign.getResponse().getContentAsString());
+        var unknownBody = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(unknown.getResponse().getContentAsString());
+        assertThat(foreignBody.path("title").asText()).isEqualTo(unknownBody.path("title").asText());
+        assertThat(foreignBody.path("status").asInt()).isEqualTo(unknownBody.path("status").asInt());
+        assertThat(foreignBody.path("detail").asText())
+                .isEqualTo("Booking not found for id: " + owned.getId())
+                .isEqualTo(unknownBody.path("detail").asText().replace("876543", String.valueOf(owned.getId())));
+    }
+
+    @Test
+    void getBooking_missingCustomerIdHeader_returns401() throws Exception {
+        Booking owned = saveOwnedBooking(44L, "Owner", LocalDateTime.of(2026, 1, 1, 9, 0));
+        mockMvc.perform(get("/api/bookings/" + owned.getId())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("Unauthorized"))
+                .andExpect(jsonPath("$.detail").value("Missing required header: X-Customer-Id"));
     }
 
     /**
@@ -446,6 +493,10 @@ class BookingControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    /**
+     * The identity header parameter is declared after the path variable, so a malformed id still
+     * fails conversion with 400 even when the caller also forgot the header (issue #142).
+     */
     @Test
     void getBooking_nonNumericId_returns400() throws Exception {
         mockMvc.perform(get("/api/bookings/abc")

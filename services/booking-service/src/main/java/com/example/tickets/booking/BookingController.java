@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -83,15 +84,46 @@ class BookingController {
                 .toList();
     }
 
+    @Operation(summary = "Get one of your own bookings by id",
+            description = "Only the owning customer can read a booking. An id owned by another customer, "
+                    + "a legacy booking without an owner and an unknown id are answered with the very "
+                    + "same 404 Problem Details, so existing ids are not revealed (req 3.4, issue #142).")
+    @ApiResponse(responseCode = "200", description = "The caller's booking",
+            content = @Content(schema = @Schema(implementation = BookingResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Missing X-Customer-Id identity header",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No booking with this id is owned by the caller - "
+            + "unknown id, owned by another customer or legacy without an owner; identical body in all cases",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @GetMapping("/{id}")
-    ResponseEntity<BookingResponse> getBooking(@PathVariable long id) {
-        return bookingRepository.findById(id)
-                .map(booking -> ResponseEntity.ok(BookingResponse.from(booking)))
-                .orElseThrow(() -> new BookingNotFoundException(id));
+    ResponseEntity<BookingResponse> getBooking(
+            @Parameter(description = "Booking id")
+            @PathVariable long id,
+            @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
+            @RequestHeader("X-Customer-Id") Long customerId) {
+        return ResponseEntity.ok(BookingResponse.from(
+                bookingService.requireOwnedBooking(id, customerId, false)));
     }
 
+    @Operation(summary = "Cancel one of your own bookings",
+            description = "Only the owning customer can cancel; the tickets are released and a paid "
+                    + "booking is refunded in full. An id owned by another customer, a legacy booking "
+                    + "without an owner and an unknown id all return the identical 404 Problem Details.")
+    @ApiResponse(responseCode = "200", description = "The cancelled booking",
+            content = @Content(schema = @Schema(implementation = BookingResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Missing X-Customer-Id identity header",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No booking with this id is owned by the caller - "
+            + "unknown id, owned by another customer or legacy without an owner; identical body in all cases",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "Booking already cancelled, expired or refunded",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @PostMapping("/{id}/cancel")
-    ResponseEntity<BookingResponse> cancelBooking(@PathVariable long id) {
-        return ResponseEntity.ok(BookingResponse.from(bookingService.cancel(id)));
+    ResponseEntity<BookingResponse> cancelBooking(
+            @Parameter(description = "Booking id")
+            @PathVariable long id,
+            @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
+            @RequestHeader("X-Customer-Id") Long customerId) {
+        return ResponseEntity.ok(BookingResponse.from(bookingService.cancel(id, customerId)));
     }
 }

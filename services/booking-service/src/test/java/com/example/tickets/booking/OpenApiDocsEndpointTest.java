@@ -58,8 +58,8 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Booking Service API\"");
-        // 1.1.0: ownership headers on create/list, BookingRequest without customerName (issue #135).
-        assertThat(body).contains("\"version\":\"1.1.0\"");
+        // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id endpoints (#142).
+        assertThat(body).contains("\"version\":\"1.2.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
@@ -79,6 +79,34 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("\"X-Customer-Name\"");
         assertThat(body).contains("\"customerId\"");
         assertThat(schemaOf(body, "BookingRequest")).doesNotContain("\"customerName\"");
+    }
+
+    /**
+     * The contract must document the owner rule of issue #142: reading, cancelling or paying a
+     * booking of another customer is answered with the same 404 as an unknown id, and the identity
+     * header is part of every one of these endpoints.
+     */
+    @Test
+    void apiDocs_documentsOwnerOnly404RuleOnIdEndpoints() throws Exception {
+        String body = apiDocs();
+
+        assertThat(operation(body, "/api/bookings/{id}", "get").toString())
+                .contains("404").contains("X-Customer-Id");
+        assertThat(operation(body, "/api/bookings/{id}", "get").toString())
+                .contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/cancel", "post").toString())
+                .contains("404").contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/payments", "post").toString())
+                .contains("404").contains("owned by another customer");
+        assertThat(operation(body, "/api/bookings/{id}/payments", "get").toString())
+                .contains("404").contains("owned by another customer");
+    }
+
+    /** Raw JSON of one path+method operation, empty string when it is not in the document. */
+    private com.fasterxml.jackson.databind.JsonNode operation(
+            String body, String path, String method) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(body)
+                .path("paths").path(path).path(method);
     }
 
     @Test
