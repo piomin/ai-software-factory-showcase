@@ -33,6 +33,21 @@ const oldest: Booking = {
   expiresAt: null,
 }
 
+const seated: Booking = {
+  id: 43,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 2,
+  status: 'CONFIRMED',
+  amount: 259.98,
+  expiresAt: null,
+  seats: [
+    { seatId: 11, sectorName: 'Parterre', row: 'A', number: 5, price: 129.99 },
+    { seatId: 12, sectorName: 'Balkon', row: 'B', number: 8, price: 129.99 },
+  ],
+}
+
 const events: Event[] = [
   {
     id: 7,
@@ -112,6 +127,43 @@ describe('MyReservationsView', () => {
     expect(rows[0]?.find('.status').text()).toBe('PENDING_PAYMENT')
     expect(rows[1]?.find('.tickets').text()).toBe('2')
     expect(rows[1]?.find('.status').text()).toBe('CONFIRMED')
+  })
+
+  it('lists the booked seats of a seat-based reservation instead of the ticket count', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [seated, oldest] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.booking-row')
+    const seatLines = rows[0]?.findAll('.booking-seat')
+    expect(seatLines?.map((seat) => seat.text())).toEqual([
+      'Parterre, Row A, Seat 5',
+      'Balkon, Row B, Seat 8',
+    ])
+    expect(rows[1]?.findAll('.booking-seat')).toHaveLength(0)
+    expect(rows[1]?.find('.tickets').text()).toBe('2')
+    expect(rows[0]?.find('.details-link').exists()).toBe(true)
+  })
+
+  it('keeps the ticket count and renders no seat text for a legacy reservation without seats', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const tickets = wrapper.get('.booking-row .tickets')
+    expect(tickets.text()).toBe('3')
+    expect(tickets.find('.booking-seat').exists()).toBe(false)
+    expect(tickets.text()).not.toMatch(/Seat|Row/)
   })
 
   it('links every reservation to its details page', async () => {
