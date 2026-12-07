@@ -6,6 +6,7 @@ import LoginView from './views/LoginView.vue'
 import RegisterView from './views/RegisterView.vue'
 import ProfileView from './views/ProfileView.vue'
 import MyReservationsView from './views/MyReservationsView.vue'
+import MyEvents from './components/MyEvents.vue'
 import BookingDetails from './views/BookingDetails.vue'
 import BookingView from './views/BookingView.vue'
 import BookEventView from './views/BookEvent.vue'
@@ -24,6 +25,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/register', name: 'register', component: RegisterView },
   { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
   { path: '/my-reservations', name: 'my-reservations', component: MyReservationsView, meta: { requiresAuth: true } },
+  { path: '/my-events', name: 'my-events', component: MyEvents, meta: { requiresAuth: true } },
   { path: '/my-reservations/:id', name: 'booking-details', component: BookingDetails, meta: { requiresAuth: true } },
   { path: '/bookings/:id', name: 'booking', component: BookingView, meta: { requiresAuth: true } },
   { path: '/book/:eventId', name: 'book', component: BookEventView, meta: { requiresAuth: true } },

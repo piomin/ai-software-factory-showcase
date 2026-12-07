@@ -95,6 +95,21 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.path).toBe('/profile')
   })
 
+  it('sends an unauthenticated visitor away from the organizer area (7.5)', async () => {
+    await router.push('/my-events')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/my-events')
+  })
+
+  it('allows a signed-in user through to the organizer area', async () => {
+    signIn()
+
+    await router.push('/my-events')
+
+    expect(router.currentRoute.value.name).toBe('my-events')
+  })
+
   it('returns a signed-in user on /login to the redirect target after login', async () => {
     signIn()
 

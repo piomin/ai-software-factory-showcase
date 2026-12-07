@@ -1,0 +1,368 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+
+import MyEvents from './MyEvents.vue'
+import { router } from '../router'
+import { resetAuth } from '../composables/useAuth'
+import type { OwnedEvent } from '../api/events'
+
+const TOKEN_KEY = 'auth.token'
+const ROLE_KEY = 'auth.role'
+const MY_EVENTS_PATH = '/api/events/mine'
+const MANAGEMENT_PATH = '/api/events/5/management'
+const PUBLISH_PATH = '/api/events/5/publish'
+
+const draft: OwnedEvent = {
+  id: 5,
+  name: 'Rock Fest',
+  status: 'DRAFT',
+  startsAt: '2025-09-01T18:00',
+  venue: 'Main Stadium',
+  city: 'Warsaw',
+  price: 199,
+  capacity: 1000,
+  availableTickets: 1000,
+  soldTickets: 0,
+  cancelReason: null,
+  cancellationPending: false,
+}
+
+const published: OwnedEvent = {
+  id: 4,
+  name: 'Jazz Evening',
+  status: 'PUBLISHED',
+  startsAt: '2025-08-02T19:00',
+  venue: 'Blue Note Club',
+  city: 'Warsaw',
+  price: 129.99,
+  capacity: 200,
+  availableTickets: 150,
+  soldTickets: 50,
+  cancelReason: null,
+  cancellationPending: false,
+}
+
+const cancelled: OwnedEvent = {
+  id: 3,
+  name: 'Blues Night',
+  status: 'CANCELLED',
+  startsAt: '2025-07-03T20:00',
+  venue: 'Small Room',
+  city: 'Krakow',
+  price: 89,
+  capacity: 120,
+  availableTickets: 0,
+  soldTickets: 30,
+  cancelReason: 'The venue flooded',
+  cancellationPending: false,
+}
+
+const finished: OwnedEvent = {
+  id: 2,
+  name: 'Folk Evening',
+  status: 'FINISHED',
+  startsAt: '2025-06-04T17:00',
+  venue: 'Barn',
+  city: 'Gdansk',
+  price: 40,
+  capacity: 60,
+  availableTickets: 0,
+  soldTickets: 60,
+  cancelReason: null,
+  cancellationPending: false,
+}
+
+interface Reply {
+  status: number
+  body?: unknown
+}
+
+function asResponse(status: number, body?: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => {
+      if (body === undefined) {
+        throw new SyntaxError('Unexpected end of JSON input')
+      }
+      return body
+    },
+  } as Response
+}
+
+/**
+ * Stubs `fetch` per `<METHOD> <path>`; a list of replies is consumed call by call (the last one
+ * repeats) so a reload can answer differently than the first load. Anything unexpected answers 404.
+ */
+function mockEndpoints(replies: Record<string, Reply | Reply[]>): void {
+  const queues = new Map<string, Reply[]>()
+  for (const [key, value] of Object.entries(replies)) {
+    queues.set(key, Array.isArray(value) ? [...value] : [value])
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+    const queue = queues.get(key)
+    const reply = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0]
+    return asResponse(reply?.status ?? 404, reply?.body)
+  })
+}
+
+function requestedCalls(): string[] {
+  return vi.mocked(globalThis.fetch).mock.calls.map(
+    (call) => `${(call[1]?.method ?? 'GET').toUpperCase()} ${String(call[0])}`,
+  )
+}
+
+function signInAsOrganizer(): void {
+  sessionStorage.clear()
+  sessionStorage.setItem(TOKEN_KEY, 'jwt-organizer')
+  sessionStorage.setItem(ROLE_KEY, 'ORGANIZER')
+  resetAuth()
+}
+
+function mountEvents(props: Record<string, unknown> = {}): VueWrapper {
+  return mount(MyEvents, { props, global: { plugins: [router] } })
+}
+
+describe('MyEvents', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    sessionStorage.clear()
+    resetAuth()
+    await router.replace('/')
+  })
+
+  it('renders status, sold and available tickets in the order the API returned them', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published, cancelled, finished] },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.event-row')
+    expect(rows).toHaveLength(4)
+    expect(rows.map((row) => row.find('.status').text())).toEqual([
+      'DRAFT',
+      'PUBLISHED',
+      'CANCELLED',
+      'FINISHED',
+    ])
+    expect(rows.map((row) => row.find('.sold').text())).toEqual(['0', '50', '30', '60'])
+    expect(rows.map((row) => row.find('.available').text())).toEqual(['1000', '150', '0', '0'])
+    expect(rows[1]?.find('.event-name').text()).toBe('Jazz Evening')
+    expect(rows[1]?.find('.date').text()).toBe('2025-08-02T19:00')
+  })
+
+  it('shows the cancellation reason of a cancelled event and offers no action on it', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [cancelled] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.cancel-reason').text()).toBe('The venue flooded')
+    expect(wrapper.get('.event-row').findAll('button')).toHaveLength(0)
+  })
+
+  it('offers no action on a finished event', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [finished] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.no-actions').text()).toBe('No actions')
+    expect(wrapper.get('.event-row').findAll('button')).toHaveLength(0)
+  })
+
+  it('offers edit, publish and delete on a draft and edit and cancel on a published event', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    const [draftRow, publishedRow] = wrapper.findAll('.event-row')
+    expect(draftRow?.findAll('button').map((button) => button.text())).toEqual([
+      'Edit',
+      'Publish',
+      'Delete',
+    ])
+    expect(publishedRow?.findAll('button').map((button) => button.text())).toEqual(['Edit', 'Cancel'])
+    // No form or dialog is mounted yet, so those buttons stay inert.
+    expect(draftRow?.get('button.edit').attributes('disabled')).toBeDefined()
+    expect(publishedRow?.get('button.cancel').attributes('disabled')).toBeDefined()
+    expect(draftRow?.get('button.publish').attributes('disabled')).toBeUndefined()
+  })
+
+  it('enables edit and cancel and emits them with the event once a parent listens', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published] } })
+
+    const wrapper = mountEvents({ onEdit: vi.fn(), onCancel: vi.fn() })
+    await flushPromises()
+
+    const [draftRow, publishedRow] = wrapper.findAll('.event-row')
+    expect(draftRow?.get('button.edit').attributes('disabled')).toBeUndefined()
+    expect(publishedRow?.get('button.cancel').attributes('disabled')).toBeUndefined()
+
+    await draftRow?.get('button.edit').trigger('click')
+    await publishedRow?.get('button.cancel').trigger('click')
+
+    expect(wrapper.emitted('edit')).toEqual([[draft]])
+    expect(wrapper.emitted('cancel')).toEqual([[published]])
+  })
+
+  it('publishes a draft through the API client and reloads the list', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: [
+        { status: 200, body: [draft] },
+        { status: 200, body: [{ ...published, id: 5 }] },
+      ],
+      [`POST ${PUBLISH_PATH}`]: { status: 200, body: { ...published, id: 5 } },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.publish').trigger('click')
+    await flushPromises()
+
+    expect(requestedCalls()).toEqual([
+      `GET ${MY_EVENTS_PATH}`,
+      `POST ${PUBLISH_PATH}`,
+      `GET ${MY_EVENTS_PATH}`,
+    ])
+    expect(wrapper.get('.status').text()).toBe('PUBLISHED')
+    expect(wrapper.find('button.publish').exists()).toBe(false)
+    expect(wrapper.find('.action-error').exists()).toBe(false)
+  })
+
+  it('shows the server message and keeps the list when publishing is refused', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft] },
+      [`POST ${PUBLISH_PATH}`]: {
+        status: 400,
+        body: { title: 'Bad Request', detail: 'An event that starts in the past cannot be published', status: 400 },
+      },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.publish').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.action-error').text()).toBe('An event that starts in the past cannot be published')
+    expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `POST ${PUBLISH_PATH}`])
+    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+  })
+
+  it('deletes a draft through the API client and reloads the list', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: [
+        { status: 200, body: [draft] },
+        { status: 200, body: [] },
+      ],
+      [`DELETE ${MANAGEMENT_PATH}`]: { status: 204 },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.delete').trigger('click')
+    await flushPromises()
+
+    expect(requestedCalls()).toEqual([
+      `GET ${MY_EVENTS_PATH}`,
+      `DELETE ${MANAGEMENT_PATH}`,
+      `GET ${MY_EVENTS_PATH}`,
+    ])
+    expect(wrapper.get('.empty').text()).toBe('You have no events yet.')
+  })
+
+  it('shows the server message when deleting is refused', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: {
+        status: 200,
+        body: [{ ...draft, soldTickets: 4, availableTickets: 996 }],
+      },
+      [`DELETE ${MANAGEMENT_PATH}`]: {
+        status: 409,
+        body: { title: 'Conflict', detail: 'Tickets were already sold - cancel the event instead', status: 409 },
+      },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.delete').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.action-error').text()).toBe('Tickets were already sold - cancel the event instead')
+    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+  })
+
+  it('shows the availability fallback when the list cannot be loaded', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: { status: 503, body: { title: 'Service Unavailable', detail: 'no body' } },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error').text()).toBe('Events are temporarily unavailable')
+    expect(wrapper.find('.event-row').exists()).toBe(false)
+    expect(wrapper.find('.empty').exists()).toBe(false)
+  })
+
+  it('renders the no-access message instead of the list when the API answers 403', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: {
+        status: 403,
+        body: { title: 'Forbidden', detail: 'Only organizers may list their events', status: 403 },
+      },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.no-access-message').text()).toBe('You do not have access to the organizer area.')
+    expect(wrapper.find('table').exists()).toBe(false)
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+  })
+
+  it('renders the no-access message for a signed-in customer without calling the API', async () => {
+    sessionStorage.clear()
+    sessionStorage.setItem(TOKEN_KEY, 'jwt-customer')
+    sessionStorage.setItem(ROLE_KEY, 'CUSTOMER')
+    resetAuth()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(asResponse(200, []))
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.no-access-message').text()).toBe('You do not have access to the organizer area.')
+    expect(wrapper.find('table').exists()).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('shows the empty state when the organizer owns no events', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.empty').text()).toBe('You have no events yet.')
+    expect(wrapper.find('table').exists()).toBe(false)
+  })
+})
