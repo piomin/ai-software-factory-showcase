@@ -57,18 +57,22 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private EventService eventService;
 
+    @MockitoBean
+    private EventCancellationService cancellationService;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Event Service API\"");
-        assertThat(body).contains("\"version\":\"1.5.0\"");
+        assertThat(body).contains("\"version\":\"1.6.0\"");
         assertThat(body).contains("/api/events");
         assertThat(body).contains("/api/events/{id}");
         assertThat(body).contains("/api/events/{id}/reservations");
         assertThat(body).contains("/api/events/{id}/ticket-release");
         assertThat(body).contains("/api/events/{id}/publish");
+        assertThat(body).contains("/api/events/{id}/cancel");
     }
 
     @Test

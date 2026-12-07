@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,9 +34,11 @@ import java.util.List;
 class EventManagementController {
 
     private final EventService eventService;
+    private final EventCancellationService eventCancellationService;
 
-    EventManagementController(EventService eventService) {
+    EventManagementController(EventService eventService, EventCancellationService eventCancellationService) {
         this.eventService = eventService;
+        this.eventCancellationService = eventCancellationService;
     }
 
     @Operation(summary = "Create a draft event owned by the authenticated organizer",
@@ -181,6 +184,65 @@ class EventManagementController {
             @Parameter(hidden = true) AuthenticatedPrincipal principal,
             @PathVariable long id) {
         return EventManagementResponse.from(eventService.publish(principal, id));
+    }
+
+    @Operation(summary = "Cancel a published event with a reason and refund its reservations",
+            description = "Requires the ORGANIZER role. Cancels the caller's own event with the reason the "
+                    + "organizer gives: the event becomes CANCELLED - out of the catalogue and not reservable any "
+                    + "more - the reason is stored with it, and booking-service is asked to cancel and refund every "
+                    + "reservation of that event. When that sweep answers complete the cancellation is settled and "
+                    + "the answer is 200 with refundsPending=false. When booking-service cannot be reached or reports "
+                    + "an incomplete sweep, the event stays CANCELLED with its cancellation still pending and the "
+                    + "answer is 202 with refundsPending=true, so the organizer sees 'refunds still in progress'; "
+                    + "calling again runs the sweep once more until it completes, and the sweep is idempotent, so no "
+                    + "reservation is refunded twice. Cancelling an event that is already CANCELLED is allowed and "
+                    + "answers the same way - the reason of the first call is kept unless a different one is "
+                    + "supplied - while a DRAFT or an event that already took place is refused by the central status "
+                    + "guard with a 409. An event of another organizer, a seeded event without an owner and an "
+                    + "unknown id all answer the same 404.",
+            responses = {
+                    @ApiResponse(responseCode = "200", description = "The event is CANCELLED and every reservation "
+                            + "of it was cancelled and refunded",
+                            content = @Content(mediaType = "application/json",
+                                    schema = @Schema(implementation = EventCancelResponse.class))),
+                    @ApiResponse(responseCode = "202", description = "The event is CANCELLED but the refunds are not "
+                            + "settled yet - refundsPending=true and the organizer should call again",
+                            content = @Content(mediaType = "application/json",
+                                    schema = @Schema(implementation = EventCancelResponse.class))),
+                    @ApiResponse(responseCode = "400", description = "The reason is missing, blank or longer than "
+                            + "500 characters - the offending field is named in the errors map",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "401", description = "Missing or unparsable X-User-Id header",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "403", description = "Caller is authenticated but not an ORGANIZER",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "404", description = "Event not owned by the caller or unknown",
+                            content = @Content(mediaType = "application/problem+json")),
+                    @ApiResponse(responseCode = "409", description = "Cancelling is not allowed from the current "
+                            + "status - an event is cancelled while it is PUBLISHED, so a DRAFT and an event that "
+                            + "already took place are refused with currentStatus and requestedStatus naming the "
+                            + "rejected transition - or the event was changed by a concurrent request",
+                            content = @Content(mediaType = "application/problem+json"))
+            })
+    @Parameters({
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ID_HEADER,
+                    in = ParameterIn.HEADER, required = true,
+                    description = "Id of the caller, injected by the gateway after token verification",
+                    schema = @Schema(type = "integer", format = "int64")),
+            @Parameter(name = AuthenticatedPrincipalArgumentResolver.USER_ROLE_HEADER,
+                    in = ParameterIn.HEADER,
+                    description = "Role of the caller, injected by the gateway; must be ORGANIZER",
+                    schema = @Schema(type = "string", allowableValues = {"ORGANIZER"}))
+    })
+    @PostMapping("/{id}/cancel")
+    ResponseEntity<EventCancelResponse> cancelEvent(
+            @Parameter(hidden = true) AuthenticatedPrincipal principal,
+            @PathVariable long id,
+            @Valid @RequestBody EventCancelRequest request) {
+        EventCancelResponse cancellation = eventCancellationService.cancel(principal, id, request.reason());
+        return ResponseEntity
+                .status(cancellation.refundsPending() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                .body(cancellation);
     }
 
     @Operation(summary = "Edit a draft or a published event",

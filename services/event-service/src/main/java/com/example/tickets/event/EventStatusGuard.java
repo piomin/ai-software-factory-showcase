@@ -2,6 +2,7 @@ package com.example.tickets.event;
 
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Map;
@@ -16,17 +17,19 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>publish: {@code DRAFT -> PUBLISHED} (a further rule of {@link EventService} requires the
  *       start to be in the future);</li>
- *   <li>cancel: {@code PUBLISHED -> CANCELLED} only - cancelling an already cancelled event is
- *       answered idempotently by the cancel endpoint itself, never by this guard;</li>
+ *   <li>cancel: {@code PUBLISHED -> CANCELLED} only, judged on the status the event reports - so an
+ *       event that already took place counts as {@code FINISHED} here as well - and cancelling an
+ *       already cancelled event is answered idempotently by the cancel endpoint itself, never by this
+ *       guard;</li>
  *   <li>edit: an event may be changed while it is {@code DRAFT} or {@code PUBLISHED}, and the edit
  *       keeps its status;</li>
  *   <li>delete: only a {@code DRAFT} event is deletable, anything a customer may have seen has to
  *       stay.</li>
  * </ul>
  *
- * Anything outside the table is an {@link IllegalEventTransitionException}, answered 409.
- * Publishing is the endpoint wired to it today (issue #163); the cancel, edit and delete endpoints
- * of the following issues have to call the matching method below rather than re-check the status.
+ * Anything outside the table is an {@link IllegalEventTransitionException}, answered 409. Every
+ * organizer lifecycle endpoint - publish (#163), edit and delete (#168) and cancel (#174) - calls the
+ * matching method below rather than re-checking the status itself.
  */
 @Component
 class EventStatusGuard {
@@ -73,8 +76,16 @@ class EventStatusGuard {
         require(event, Action.PUBLISH);
     }
 
-    void requireCancelAllowed(Event event) {
-        require(event, Action.CANCEL);
+    /**
+     * Cancelling is the one action judged on the status the event reports to its readers rather than the
+     * stored one (issue #174, req 5.1): a {@code PUBLISHED} event whose start has already passed reports
+     * {@link EventStatus#FINISHED} without any job writing that change, and an event that took place is
+     * not something an organizer can call off any more - its reservations are settled on the finish path.
+     * An already {@code CANCELLED} event never reaches this method: the cancel endpoint answers that call
+     * idempotently itself.
+     */
+    void requireCancelAllowed(Event event, Clock clock) {
+        requireAllowed(event.reportedStatus(clock), Action.CANCEL);
     }
 
     void requireEditAllowed(Event event) {
@@ -86,7 +97,10 @@ class EventStatusGuard {
     }
 
     private void require(Event event, Action action) {
-        EventStatus current = event.getStatus();
+        requireAllowed(event.getStatus(), action);
+    }
+
+    private void requireAllowed(EventStatus current, Action action) {
         if (current != null && ALLOWED_FROM.get(action).contains(current)) {
             return;
         }
