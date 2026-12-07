@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
- * Details of a single reservation (req 4.3). The booking-service answers an id owned by another
- * customer, a legacy owner-less id and an unknown id with the very same 404, and 401 when the
+ * Details of a single reservation (req 4.3). Booked seats (sector, row and number) are shown for
+ * seat-based bookings (req 4.5/6.5); bookings created before seat selection keep the legacy
+ * ticket-count line. The booking-service answers an id owned by another customer, a legacy
+ * owner-less id and an unknown id with the very same 404, and 401 when the
  * identity behind the token is gone - so both are rendered as "not found" here and never reveal
  * that the id exists (req 3.4).
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
-import { ApiError, fetchBooking, type Booking } from '../api/bookings'
+import { ApiError, fetchBooking, type Booking, type SeatOnBooking } from '../api/bookings'
 import { fetchEvent } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
 
@@ -23,6 +25,9 @@ const booking = ref<Booking | null>(null)
 const eventName = ref('')
 const loading = ref(true)
 const errorMessage = ref<string | null>(null)
+
+const seats = computed<SeatOnBooking[]>(() => booking.value?.seats ?? [])
+const hasSeats = computed(() => seats.value.length > 0)
 
 onMounted(async () => {
   loading.value = true
@@ -69,8 +74,22 @@ function messageOf(reason: unknown): string {
         <dd class="booking-id">{{ booking.id }}</dd>
         <dt>Event</dt>
         <dd class="event-name">{{ eventName }}</dd>
-        <dt>Tickets</dt>
-        <dd class="booking-tickets">{{ booking.tickets }}</dd>
+        <template v-if="hasSeats">
+          <dt>Seats</dt>
+          <dd>
+            <ul class="booking-seats">
+              <li v-for="seat in seats" :key="seat.seatId" class="booking-seat">
+                <span class="booking-seat-sector">{{ seat.sectorName }}</span>
+                <span class="booking-seat-row">Row {{ seat.row }}</span>
+                <span class="booking-seat-number">Seat {{ seat.number }}</span>
+              </li>
+            </ul>
+          </dd>
+        </template>
+        <template v-else>
+          <dt>Tickets</dt>
+          <dd class="booking-tickets">{{ booking.tickets }}</dd>
+        </template>
         <dt>Status</dt>
         <dd class="booking-status">{{ booking.status }}</dd>
         <dt>Amount</dt>
@@ -102,6 +121,17 @@ function messageOf(reason: unknown): string {
 
 .reservation-details dd {
   margin: 0;
+}
+
+.booking-seats {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.booking-seat {
+  display: flex;
+  gap: 0.75rem;
 }
 
 .error {

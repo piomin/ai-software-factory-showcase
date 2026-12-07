@@ -100,6 +100,69 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.booking-expires').text()).toBe('2025-07-20T10:15:00')
   })
 
+  it('shows every booked seat as sector, row and number', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: {
+        status: 200,
+        body: {
+          ...booking,
+          tickets: 2,
+          amount: 259.98,
+          seats: [
+            { seatId: 11, sectorName: 'Parter', row: 'A', number: 3, price: 129.99 },
+            { seatId: 12, sectorName: 'Balkon', row: 'B', number: 7, price: 129.99 },
+          ],
+        },
+      },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const seats = wrapper.findAll('.booking-seat')
+    expect(seats).toHaveLength(2)
+    expect(seats[0].text()).toContain('Parter')
+    expect(seats[0].text()).toContain('Row A')
+    expect(seats[0].text()).toContain('Seat 3')
+    expect(seats[1].text()).toContain('Balkon')
+    expect(seats[1].text()).toContain('Row B')
+    expect(seats[1].text()).toContain('Seat 7')
+    expect(normalize(wrapper.get('.booking-amount').text())).toBe('259,98 zł')
+    expect(wrapper.find('.booking-tickets').exists()).toBe(false)
+  })
+
+  it('keeps the tickets line and renders no seats for a booking created before seat selection', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.booking-tickets').text()).toBe('3')
+    expect(wrapper.findAll('.booking-seat')).toHaveLength(0)
+    expect(wrapper.find('.booking-seats').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Seats')
+  })
+
+  it('renders no empty seat list when a booking carries an empty seats array', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: { ...booking, seats: [] } },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.booking-tickets').text()).toBe('3')
+    expect(wrapper.find('.booking-seats').exists()).toBe(false)
+  })
+
   it('shows a not-found message when the booking belongs to another customer (404)', async () => {
     await signInAtDetails()
     mockEndpoints({
