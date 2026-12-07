@@ -2,11 +2,23 @@ import { request, requestVoid, type RequestOptions } from './http'
 
 export { ApiError } from './http'
 
-/** Successful login (issue #113): the signed token, its lifetime in seconds and the display name. */
+/**
+ * Roles the gateway forwards in its `X-User-Role` header (issue #143). `ORGANIZER` may manage
+ * events, `CUSTOMER` may only book tickets.
+ */
+export type UserRole = 'ORGANIZER' | 'CUSTOMER'
+
+/**
+ * Successful login (issue #113): the signed token, its lifetime in seconds and the display name.
+ * `role` is read from the login response rather than from the JWT (#182) and stays absent until
+ * account-service adds it to `TokenResponse`, so callers must treat a missing role as "not an
+ * organizer".
+ */
 export interface AuthResult {
   token: string
   expiresInSeconds: number
   displayName: string
+  role?: UserRole
 }
 
 /** Profile of the authenticated customer (issue #117). Never carries a password. */

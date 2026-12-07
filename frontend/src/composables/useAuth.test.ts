@@ -7,8 +7,11 @@ import type { AuthResult, Profile } from '../api/auth'
 
 const TOKEN_KEY = 'auth.token'
 const PROFILE_KEY = 'auth.profile'
+const ROLE_KEY = 'auth.role'
 
 const authResult: AuthResult = { token: 'jwt-signed-in', expiresInSeconds: 3600, displayName: 'Ada Lovelace' }
+const organizerResult: AuthResult = { ...authResult, role: 'ORGANIZER' }
+const customerResult: AuthResult = { ...authResult, role: 'CUSTOMER' }
 const profile: Profile = { email: 'ada@example.com', displayName: 'Ada Lovelace' }
 const booking: Booking = {
   id: 42,
@@ -65,6 +68,13 @@ describe('useAuth', () => {
     expect(isAuthenticated.value).toBe(false)
   })
 
+  it('starts with no role and no organizer rights', () => {
+    const { role, isOrganizer } = useAuth()
+
+    expect(role.value).toBeNull()
+    expect(isOrganizer.value).toBe(false)
+  })
+
   it('restores the persisted token and profile from sessionStorage', () => {
     sessionStorage.setItem(TOKEN_KEY, 'jwt-restored')
     sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
@@ -83,6 +93,65 @@ describe('useAuth', () => {
     resetAuth()
 
     expect(useAuth().profile.value).toBeNull()
+  })
+
+  it('stores the ORGANIZER role from the login response and flips isOrganizer', async () => {
+    mockResponse(200, organizerResult)
+
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBe('ORGANIZER')
+    expect(useAuth().isOrganizer.value).toBe(true)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBe('ORGANIZER')
+  })
+
+  it('keeps isOrganizer false for a customer login', async () => {
+    mockResponse(200, customerResult)
+
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBe('CUSTOMER')
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBe('CUSTOMER')
+  })
+
+  it('keeps isOrganizer false while the login response carries no role (#182)', async () => {
+    mockResponse(200, authResult)
+
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
+  })
+
+  it('drops an unknown role from the login response instead of trusting it', async () => {
+    mockResponse(200, { ...authResult, role: 'SUPERUSER' })
+
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
+  })
+
+  it('restores a persisted organizer role after a reload', () => {
+    sessionStorage.setItem(TOKEN_KEY, 'jwt-restored')
+    sessionStorage.setItem(ROLE_KEY, 'ORGANIZER')
+
+    resetAuth()
+
+    expect(useAuth().role.value).toBe('ORGANIZER')
+    expect(useAuth().isOrganizer.value).toBe(true)
+  })
+
+  it('ignores a malformed persisted role', () => {
+    sessionStorage.setItem(ROLE_KEY, 'root')
+
+    resetAuth()
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
   })
 
   it('stores the token on login and flips isAuthenticated', async () => {
@@ -106,6 +175,25 @@ describe('useAuth', () => {
 
     expect(useAuth().profile.value).toBeNull()
     expect(sessionStorage.getItem(PROFILE_KEY)).toBeNull()
+  })
+
+  it('drops the organizer rights of the previous session when a new user signs in', async () => {
+    mockResponse(200, organizerResult)
+    await useAuth().login('organizer@example.com', 'secret1234')
+    expect(useAuth().isOrganizer.value).toBe(true)
+
+    mockResponse(200, customerResult)
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBe('CUSTOMER')
+    expect(useAuth().isOrganizer.value).toBe(false)
+
+    mockResponse(200, authResult)
+    await useAuth().login('someone@example.com', 'secret1234')
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
   })
 
   it('discards the token on logout so it is no longer sent (2.4)', async () => {
@@ -143,6 +231,31 @@ describe('useAuth', () => {
     expect(useAuth().token.value).toBeNull()
     expect(useAuth().isAuthenticated.value).toBe(false)
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
+  it('drops the organizer role on logout so the rights go with the token', async () => {
+    mockResponse(200, organizerResult)
+    await useAuth().login('ada@example.com', 'secret1234')
+    expect(useAuth().isOrganizer.value).toBe(true)
+
+    mockResponse(204, null, true)
+    await useAuth().logout()
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
+  })
+
+  it('drops the organizer role when a call answers 401', async () => {
+    mockResponse(200, organizerResult)
+    await useAuth().login('ada@example.com', 'secret1234')
+
+    mockResponse(401, { title: 'Unauthorized', detail: 'Token expired', status: 401 })
+    await expect(fetchBooking(42)).rejects.toThrow('Token expired')
+
+    expect(useAuth().role.value).toBeNull()
+    expect(useAuth().isOrganizer.value).toBe(false)
+    expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
   })
 
   it('loads and persists the profile', async () => {

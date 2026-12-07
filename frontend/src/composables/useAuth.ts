@@ -6,6 +6,7 @@ import {
   logout as requestLogout,
   type AuthResult,
   type Profile,
+  type UserRole,
 } from '../api/auth'
 import { registerAuthContext } from '../api/http'
 
@@ -17,19 +18,30 @@ import { registerAuthContext } from '../api/http'
 
 const TOKEN_KEY = 'auth.token'
 const PROFILE_KEY = 'auth.profile'
+const ROLE_KEY = 'auth.role'
 
 const token: Ref<string | null> = ref(readStoredToken())
 const profile: Ref<Profile | null> = ref(readStoredProfile())
+const role: Ref<UserRole | null> = ref(readStoredRole())
 
 let unauthorizedHandler: (() => void) | null = null
 
 const isAuthenticated: ComputedRef<boolean> = computed(() => token.value !== null && token.value !== '')
 
+/**
+ * Role of the signed-in user, taken from the login response (#182) rather than decoded from the
+ * JWT, so no token-parsing dependency is needed. `null` while signed out and for accounts whose
+ * login response carries no role yet.
+ */
+const isOrganizer: ComputedRef<boolean> = computed(() => role.value === 'ORGANIZER')
+
 export function useAuth() {
   return {
     token,
     profile,
+    role,
     isAuthenticated,
+    isOrganizer,
     login,
     logout,
     loadProfile,
@@ -43,6 +55,7 @@ export async function login(email: string, password: string): Promise<AuthResult
   const result = await requestLogin(email, password)
   storeToken(result.token)
   storeProfile(null)
+  storeRole(asRole(result.role))
   return result
 }
 
@@ -59,6 +72,7 @@ export async function logout(): Promise<void> {
   } finally {
     storeToken(null)
     storeProfile(null)
+    storeRole(null)
   }
 }
 
@@ -108,12 +122,14 @@ export function resetAuth(): void {
   unauthorizedHandler = null
   token.value = readStoredToken()
   profile.value = readStoredProfile()
+  role.value = readStoredRole()
   installAuthContext()
 }
 
 function handleUnauthorized(): void {
   storeToken(null)
   storeProfile(null)
+  storeRole(null)
   unauthorizedHandler?.()
 }
 
@@ -161,6 +177,38 @@ function readStoredToken(): string | null {
   } catch {
     return null
   }
+}
+
+function storeRole(next: UserRole | null): void {
+  role.value = next
+  const store = sessionStore()
+  if (store === null) {
+    return
+  }
+  try {
+    if (next === null) {
+      store.removeItem(ROLE_KEY)
+    } else {
+      store.setItem(ROLE_KEY, next)
+    }
+  } catch {
+    // Same reason as for the token.
+  }
+}
+
+function readStoredRole(): UserRole | null {
+  let raw: string | null = null
+  try {
+    raw = sessionStore()?.getItem(ROLE_KEY) ?? null
+  } catch {
+    return null
+  }
+  return asRole(raw)
+}
+
+/** Narrows an unknown login value to a known role, dropping `null` and unknown roles. */
+function asRole(candidate: unknown): UserRole | null {
+  return candidate === 'ORGANIZER' || candidate === 'CUSTOMER' ? candidate : null
 }
 
 function readStoredProfile(): Profile | null {
