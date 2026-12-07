@@ -1,0 +1,168 @@
+<script setup lang="ts">
+/**
+ * Cancelling an event (req 5.1/5.5): the organizer has to give a reason and see what the action does
+ * before pressing confirm - how many reservations are cancelled and how much money goes back - so the
+ * numbers come straight from the event the API returned: `soldTickets` are the paid reservations and
+ * `capacity - availableTickets - soldTickets` the ones still held by a cart.
+ *
+ * A reason is required locally, so an empty one never reaches the service. The confirm button calls
+ * `cancelEvent` once; when the answer says the refunds are not settled yet (202 / `refundsPending`) the
+ * event is cancelled already, so the dialog says the refunds are still in progress and keeps the button
+ * as a retry (N3) instead of pretending the money moved.
+ */
+import { computed, ref } from 'vue'
+
+import {
+  ApiError,
+  cancelEvent,
+  MANAGEMENT_UNAVAILABLE_MESSAGE,
+  type EventCancellation,
+} from '../api/events'
+import { formatPln } from '../utils/formatPrice'
+
+/** The part of an event the summary needs; satisfied by both `ManagedEvent` and `OwnedEvent`. */
+interface CancellableEvent {
+  id: number
+  name: string
+  price: number
+  capacity: number
+  availableTickets: number
+  soldTickets: number
+}
+
+const REFUNDS_PENDING_MESSAGE = 'refunds are still in progress, you can retry'
+const REFUNDS_SETTLED_MESSAGE = 'The event is cancelled and every refund is settled.'
+
+const props = defineProps<{ event: CancellableEvent }>()
+
+const emit = defineEmits<{
+  (e: 'cancelled', cancellation: EventCancellation): void
+  (e: 'closed'): void
+}>()
+
+const reason = ref('')
+const submitted = ref(false)
+const pending = ref(false)
+const error = ref<string | null>(null)
+const cancellation = ref<EventCancellation | null>(null)
+
+const heldTickets = computed(() =>
+  Math.max(0, props.event.capacity - props.event.availableTickets - props.event.soldTickets),
+)
+const reservationCount = computed(() => props.event.soldTickets + heldTickets.value)
+const refundTotal = computed(() => props.event.soldTickets * props.event.price)
+const summary = computed(
+  () =>
+    `${reservationCount.value} ${reservationCount.value === 1 ? 'reservation' : 'reservations'} ` +
+    `will be cancelled, total refund ${formatPln(refundTotal.value)}`,
+)
+const reasonError = computed(() => (reason.value.trim() === '' ? 'reason is required' : null))
+const shownReasonError = computed(() => (submitted.value ? reasonError.value : null))
+const refundsPending = computed(() => cancellation.value?.refundsPending === true)
+
+async function onConfirm(): Promise<void> {
+  if (pending.value) {
+    return
+  }
+  submitted.value = true
+  error.value = null
+  if (reasonError.value !== null) {
+    return
+  }
+  pending.value = true
+  try {
+    const result = await cancelEvent(props.event.id, reason.value.trim())
+    cancellation.value = result
+    emit('cancelled', result)
+  } catch (reasonOfFailure: unknown) {
+    error.value = messageOf(reasonOfFailure)
+  } finally {
+    pending.value = false
+  }
+}
+
+function messageOf(reasonOfFailure: unknown): string {
+  if (reasonOfFailure instanceof ApiError && reasonOfFailure.status >= 400 && reasonOfFailure.status < 500) {
+    return reasonOfFailure.detail
+  }
+  return MANAGEMENT_UNAVAILABLE_MESSAGE
+}
+</script>
+
+<template>
+  <div class="cancel-dialog-backdrop">
+    <section class="cancel-dialog" role="dialog" aria-modal="true" :aria-label="`Cancel ${event.name}`">
+      <h2>Cancel {{ event.name }}</h2>
+
+      <p class="summary reservation-summary">{{ summary }}</p>
+
+      <p v-if="error !== null" class="error dialog-error" role="alert">{{ error }}</p>
+      <p v-if="refundsPending" class="warning refunds-pending" role="status">{{ REFUNDS_PENDING_MESSAGE }}</p>
+      <p v-else-if="cancellation !== null" class="success refunds-settled" role="status">
+        {{ REFUNDS_SETTLED_MESSAGE }}
+      </p>
+
+      <template v-if="cancellation === null || refundsPending">
+        <div class="field">
+          <label for="cancel-reason">Reason</label>
+          <textarea id="cancel-reason" v-model="reason" name="reason" rows="3" />
+          <p v-if="shownReasonError !== null" class="error reason-error">{{ shownReasonError }}</p>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="confirm" :disabled="pending" @click="onConfirm">
+            {{ refundsPending ? 'Retry cancellation' : 'Cancel event' }}
+          </button>
+          <button type="button" class="dismiss" @click="emit('closed')">Keep event</button>
+        </div>
+      </template>
+      <button v-else type="button" class="dismiss close" @click="emit('closed')">Close</button>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.cancel-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 40%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.cancel-dialog {
+  width: 100%;
+  max-width: 32rem;
+  padding: 1rem;
+  background: #fff;
+  border-radius: 4px;
+}
+
+.summary {
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.error {
+  color: #b00020;
+}
+
+.warning {
+  color: #8a6d00;
+}
+
+.success {
+  color: #1b7f3a;
+}
+
+.dialog-actions button + button {
+  margin-left: 0.5rem;
+}
+</style>
