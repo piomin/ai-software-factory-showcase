@@ -107,6 +107,22 @@ describe('auth api client', () => {
       expect(init.body).toBe(JSON.stringify({ email: 'ada@example.com', password: 'secret1234' }))
       expect(authHeader()).toBeNull()
     })
+
+    it('returns the role the login response carries (#182)', async () => {
+      mockResponse(200, { ...authResult, role: 'ORGANIZER' })
+
+      const result = await login('ada@example.com', 'secret1234')
+
+      expect(result.role).toBe('ORGANIZER')
+    })
+
+    it('leaves the role absent when the response has none', async () => {
+      mockResponse(200, authResult)
+
+      const result = await login('ada@example.com', 'secret1234')
+
+      expect(result.role).toBeUndefined()
+    })
   })
 
   describe('getProfile', () => {

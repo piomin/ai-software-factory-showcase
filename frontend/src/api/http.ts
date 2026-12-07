@@ -15,13 +15,16 @@
  * 4xx, or the availability message for 5xx, unparseable bodies and network failures (N3).
  * `status` is the HTTP status, or 0 when no response was received at all. `unavailableSeats`
  * carries the seats a 409 seat-conflict problem lists under its `unavailableSeats` property so
- * callers can drop them from the selection; it is empty for every other error.
+ * callers can drop them from the selection; it is empty for every other error. `fieldErrors`
+ * carries the `errors` map a 400 validation problem lists under its `errors` property, mapping
+ * each rejected field to its message, and is empty for every other error.
  */
 export class ApiError extends Error {
   readonly title: string
   readonly detail: string
   readonly status: number
   readonly unavailableSeats: UnavailableSeat[]
+  readonly fieldErrors: Record<string, string>
 
   constructor(
     message: string,
@@ -29,6 +32,7 @@ export class ApiError extends Error {
     detail: string,
     status: number,
     unavailableSeats: UnavailableSeat[] = [],
+    fieldErrors: Record<string, string> = {},
   ) {
     super(message)
     this.name = 'ApiError'
@@ -36,6 +40,7 @@ export class ApiError extends Error {
     this.detail = detail
     this.status = status
     this.unavailableSeats = unavailableSeats
+    this.fieldErrors = fieldErrors
   }
 }
 
@@ -66,6 +71,7 @@ interface ProblemDetails {
   title: string
   detail: string
   unavailableSeats: UnavailableSeat[]
+  fieldErrors: Record<string, string>
 }
 
 let authContext: AuthContext | null = null
@@ -115,7 +121,14 @@ async function execute(path: string, options: RequestOptions): Promise<Response>
   if (response.status >= 500 || problem === null) {
     throw unavailable(response.status, unavailableMessage)
   }
-  throw new ApiError(problem.detail, problem.title, problem.detail, response.status, problem.unavailableSeats)
+  throw new ApiError(
+    problem.detail,
+    problem.title,
+    problem.detail,
+    response.status,
+    problem.unavailableSeats,
+    problem.fieldErrors,
+  )
 }
 
 function withAuthorization(init: RequestInit, token: string | null): RequestInit {
@@ -139,7 +152,12 @@ async function readProblem(response: Response): Promise<ProblemDetails | null> {
       return null
     }
     const title = typeof problem.title === 'string' ? problem.title : 'Error'
-    return { title, detail, unavailableSeats: readUnavailableSeats(problem.unavailableSeats) }
+    return {
+      title,
+      detail,
+      unavailableSeats: readUnavailableSeats(problem.unavailableSeats),
+      fieldErrors: readFieldErrors(problem.errors),
+    }
   } catch {
     return null
   }
@@ -176,6 +194,23 @@ function readUnavailableSeats(value: unknown): UnavailableSeat[] {
     }
   }
   return seats
+}
+
+/**
+ * Narrows the optional `errors` map of a 400 validation problem from unknown into a
+ * field-to-message record, skipping entries that are not plain string pairs.
+ */
+function readFieldErrors(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return {}
+  }
+  const fieldErrors: Record<string, string> = {}
+  for (const [field, message] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof message === 'string') {
+      fieldErrors[field] = message
+    }
+  }
+  return fieldErrors
 }
 
 function unavailable(status: number, unavailableMessage?: string): ApiError {
