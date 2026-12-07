@@ -2,7 +2,7 @@
 import { useRouter } from 'vue-router'
 import { useAuth } from '../composables/useAuth'
 
-const { isAuthenticated, profile, logout } = useAuth()
+const { isAuthenticated, isOrganizer, profile, logout } = useAuth()
 const router = useRouter()
 
 async function onLogout(): Promise<void> {
@@ -16,6 +16,7 @@ async function onLogout(): Promise<void> {
     <RouterLink to="/" class="brand">Ticket Booking</RouterLink>
     <nav class="account">
       <template v-if="isAuthenticated">
+        <RouterLink v-if="isOrganizer" to="/my-events" class="my-events">My events</RouterLink>
         <RouterLink to="/profile" class="profile">Profile</RouterLink>
         <span class="display-name">{{ profile?.displayName ?? 'Account' }}</span>
         <button type="button" class="logout" @click="onLogout">Log out</button>

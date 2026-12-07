@@ -4,10 +4,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 import Header from './Header.vue'
 import { router } from '../router'
 import { resetAuth, useAuth } from '../composables/useAuth'
-import type { Profile } from '../api/auth'
+import type { Profile, UserRole } from '../api/auth'
 
 const TOKEN_KEY = 'auth.token'
 const PROFILE_KEY = 'auth.profile'
+const ROLE_KEY = 'auth.role'
 const profile: Profile = { email: 'ada@example.com', displayName: 'Ada Lovelace' }
 
 function signOut(): void {
@@ -19,6 +20,16 @@ function signInWithProfile(): void {
   sessionStorage.clear()
   sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
   sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
+  resetAuth()
+}
+
+function signInAs(role: UserRole | null): void {
+  sessionStorage.clear()
+  sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
+  sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
+  if (role !== null) {
+    sessionStorage.setItem(ROLE_KEY, role)
+  }
   resetAuth()
 }
 
@@ -40,6 +51,7 @@ describe('Header', () => {
     expect(wrapper.get('a.login').attributes('href')).toBe('/login')
     expect(wrapper.find('button.logout').exists()).toBe(false)
     expect(wrapper.find('a.profile').exists()).toBe(false)
+    expect(wrapper.find('a.my-events').exists()).toBe(false)
   })
 
   it('shows the display name and a logout button when signed in', () => {
@@ -70,6 +82,26 @@ describe('Header', () => {
 
     expect(visitor.get('.display-name').text()).toBe('Ada Lovelace')
     expect(visitor.find('button.logout').exists()).toBe(true)
+  })
+
+  it('hides the organizer area link from a signed-in customer', () => {
+    signInAs('CUSTOMER')
+
+    const wrapper = mountHeader()
+
+    expect(wrapper.find('a.my-events').exists()).toBe(false)
+    expect(wrapper.get('a.profile').attributes('href')).toBe('/profile')
+    expect(wrapper.find('button.logout').exists()).toBe(true)
+  })
+
+  it('shows the organizer area link only for an organizer', () => {
+    signInAs('ORGANIZER')
+
+    const wrapper = mountHeader()
+
+    const link = wrapper.get('a.my-events')
+    expect(link.text()).toBe('My events')
+    expect(link.attributes('href')).toBe('/my-events')
   })
 
   it('clears the token and returns to / on logout', async () => {
