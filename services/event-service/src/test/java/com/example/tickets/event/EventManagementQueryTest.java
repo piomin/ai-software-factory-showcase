@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@link EventService} is imported, only the repository is mocked.
  */
 @WebMvcTest(EventManagementController.class)
-@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class})
+@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class, EventCancellationService.class})
 class EventManagementQueryTest {
 
     private static final String USER_ID_HEADER = "X-User-Id";
@@ -54,6 +54,10 @@ class EventManagementQueryTest {
 
     @MockitoBean
     private SeatHoldRepository seatHoldRepository;
+
+    /** Only needed so the cancel endpoint of the controller has its collaborator; never called here. */
+    @MockitoBean
+    private EventCancellationClient bookingClient;
 
     @TestConfiguration
     static class FixedClockConfiguration {

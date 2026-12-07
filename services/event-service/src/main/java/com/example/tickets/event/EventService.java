@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Write side of events, used by organizer endpoints (issue #149). Drafts are created here: the
@@ -186,6 +187,70 @@ class EventService {
         log.info("Published event {} of organizer {} starting at {}",
                 id, principal.userId(), published.getStartsAt());
         return published;
+    }
+
+    /**
+     * First half of cancelling an event (issue #174, req 5.1-5.5): the owner-scoped lookup answers the
+     * one 404 for a foreign, seeded or unknown id, the {@link EventStatusGuard} refuses a DRAFT and an
+     * event that already took place with its 409, and only then is the event written to
+     * {@link EventStatus#CANCELLED} with its reason and {@code cancellationPending = true}. That write
+     * is committed by this transaction <em>before</em> the caller asks booking-service for anything,
+     * which is what keeps a cancelled event out of the catalogue and out of reach of new reservations
+     * even when the refund sweep afterwards fails (req 3.5).
+     *
+     * <p>An event that is already {@code CANCELLED} does not go through the guard: the endpoint is
+     * idempotent, so a repeat is a retry rather than an illegal transition. The reason of the first
+     * call is kept unless the caller supplies a different one, and the booking sweep is only asked
+     * again while the cancellation is still pending (req 5.5) - whether that retry is needed is what
+     * the returned {@link CancellationStage} says.
+     */
+    @Transactional
+    CancellationStage markCancelled(AuthenticatedPrincipal principal, long id, String reason) {
+        Event event = findOwnedOrThrow(principal, id);
+        if (event.getStatus() == EventStatus.CANCELLED) {
+            if (reason != null && !reason.isBlank() && !reason.equals(event.getCancelReason())) {
+                event.setCancelReason(reason);
+            }
+            return new CancellationStage(event, event.isCancellationPending());
+        }
+        statusGuard.requireCancelAllowed(event, clock);
+        event.setStatus(EventStatus.CANCELLED);
+        event.setCancelReason(reason);
+        event.setCancellationPending(true);
+        Event cancelled = eventRepository.saveAndFlush(event);
+        log.info("Cancelled event {} of organizer {}; refunds stay pending until booking service "
+                + "reports a complete sweep", id, principal.userId());
+        return new CancellationStage(cancelled, true);
+    }
+
+    /**
+     * Second half of cancelling an event: clears {@code cancellationPending} once booking-service
+     * reported a complete sweep, keeps it set while refunds are still outstanding so the owner sees
+     * "refunds in progress" and the next call retries (req 5.5, N3).
+     */
+    @Transactional
+    void settleCancellation(long id, boolean refundsPending) {
+        Optional<Event> stored = eventRepository.findById(id);
+        if (stored.isEmpty()) {
+            log.warn("Event {} vanished before its cancellation could be settled; refunds of that event "
+                    + "stay with whatever booking service did", id);
+            return;
+        }
+        Event event = stored.get();
+        event.setCancellationPending(refundsPending);
+        eventRepository.saveAndFlush(event);
+        log.info("Settled cancellation of event {}: refundsPending={}", id, refundsPending);
+    }
+
+    /**
+     * What {@link #markCancelled} committed and what the caller has to do next.
+     *
+     * @param event               the cancelled event as it was committed
+     * @param bookingCallRequired {@code true} for a fresh cancellation and for a repeat that is still
+     *                            pending, {@code false} when the event was cancelled and refunded
+     *                            earlier, so nothing has to be sent to booking-service at all
+     */
+    record CancellationStage(Event event, boolean bookingCallRequired) {
     }
 
     /**

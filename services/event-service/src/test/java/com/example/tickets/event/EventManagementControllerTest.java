@@ -24,6 +24,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * are mocked.
  */
 @WebMvcTest({EventManagementController.class, EventController.class})
-@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class})
+@Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class, EventCancellationService.class})
 class EventManagementControllerTest {
 
     private static final String USER_ID_HEADER = "X-User-Id";
@@ -89,6 +90,9 @@ class EventManagementControllerTest {
 
     @MockitoBean
     private EventAvailabilityService availabilityService;
+
+    @MockitoBean
+    private EventCancellationClient bookingClient;
 
     @TestConfiguration
     static class FixedClockConfiguration {
@@ -432,6 +436,141 @@ class EventManagementControllerTest {
     }
 
     @Test
+    void cancel_publishedEventWithCompleteSweep_returns200WithCancelledStatusAndReason() throws Exception {
+        Event event = ownedEvent(EventStatus.PUBLISHED, FUTURE_START);
+        stubOwnedEvent(event);
+        stubCancellationWrites(event);
+        when(bookingClient.cancelEvent(EVENT_ID))
+                .thenReturn(new EventCancellationSummary(EVENT_ID, 1, 2, 0, 0, true));
+
+        mockMvc.perform(cancelAsOrganizer("\"The venue withdrew\""))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("The venue withdrew"))
+                .andExpect(jsonPath("$.refundsPending").value(false));
+
+        Event cancelled = capturedCancellationWrite();
+        assertThat(cancelled.getStatus()).isEqualTo(EventStatus.CANCELLED);
+        assertThat(cancelled.getCancelReason()).isEqualTo("The venue withdrew");
+        assertThat(cancelled.isCancellationPending()).as("complete sweep settles the cancellation").isFalse();
+    }
+
+    /**
+     * Req 5.5: an incomplete sweep is not an error - the event is cancelled and the organizer is told
+     * through 202 that the refunds are still in progress, with the cancellation left pending.
+     */
+    @Test
+    void cancel_incompleteSweep_returns202WithRefundsPendingAndKeepsTheCancellationPending() throws Exception {
+        Event event = ownedEvent(EventStatus.PUBLISHED, FUTURE_START);
+        stubOwnedEvent(event);
+        stubCancellationWrites(event);
+        when(bookingClient.cancelEvent(EVENT_ID))
+                .thenReturn(new EventCancellationSummary(EVENT_ID, 0, 1, 0, 0, false));
+
+        mockMvc.perform(cancelAsOrganizer("\"Artists cancelled\""))
+                .andExpect(status().isAccepted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("Artists cancelled"))
+                .andExpect(jsonPath("$.refundsPending").value(true));
+
+        assertThat(capturedCancellationWrite().isCancellationPending()).isTrue();
+    }
+
+    @Test
+    void cancel_draftEvent_returns409NamingTheRejectedTransitionAndWritesNothing() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
+
+        mockMvc.perform(cancelAsOrganizer("\"Not ready yet\""))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Illegal Event Status Transition"))
+                .andExpect(jsonPath("$.currentStatus").value("DRAFT"))
+                .andExpect(jsonPath("$.requestedStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.detail").value(containsString("only PUBLISHED events can be cancelled")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    /**
+     * Req 5.1: an event that already took place cannot be called off. It is stored as PUBLISHED here and
+     * only reports FINISHED, which is the status the cancel guard judges on.
+     */
+    @Test
+    void cancel_publishedEventThatAlreadyStarted_returns409AsFinished() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.PUBLISHED, PAST_START));
+
+        mockMvc.perform(cancelAsOrganizer("\"Too late to cancel\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.currentStatus").value("FINISHED"))
+                .andExpect(jsonPath("$.requestedStatus").value("CANCELLED"));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void cancel_storedFinishedEvent_returns409NamingBothStatuses() throws Exception {
+        stubOwnedEvent(ownedEvent(EventStatus.FINISHED, PAST_START));
+
+        mockMvc.perform(cancelAsOrganizer("\"Already over\""))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.currentStatus").value("FINISHED"))
+                .andExpect(jsonPath("$.requestedStatus").value("CANCELLED"));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void cancel_foreignEvent_returns404AndSweepsNothing() throws Exception {
+        when(eventRepository.findOwnedById(EVENT_ID, 7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(cancelAsOrganizer("\"Someone else's event\""))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Event Not Found"));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void cancel_blankReason_returns400NamingReasonAndWritesNothing() throws Exception {
+        mockMvc.perform(cancelAsOrganizer("\"   \""))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.errors.reason").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("reason")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
+    void cancel_missingReason_returns400NamingReason() throws Exception {
+        mockMvc.perform(post("/api/events/" + EVENT_ID + "/cancel")
+                        .header(USER_ID_HEADER, "7")
+                        .header(USER_ROLE_HEADER, ORGANIZER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.reason").exists());
+    }
+
+    @Test
+    void cancel_reasonLongerThan500_returns400NamingReason() throws Exception {
+        mockMvc.perform(cancelAsOrganizer("\"" + "R".repeat(501) + "\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.errors.reason").exists())
+                .andExpect(jsonPath("$.detail").value(containsString("reason")));
+
+        verify(eventRepository, never()).saveAndFlush(any(Event.class));
+    }
+
+    @Test
     void updateDraft_validEditOfEmptyDraft_returns200WithNewValuesAndFullFreePool() throws Exception {
         stubOwnedEvent(ownedEvent(EventStatus.DRAFT, FUTURE_START));
         String edited = body("\"Updated Rock Fest\"", "\"A fresh draft description\"", "\"Aux Arena\"", "\"Krakow\"",
@@ -739,6 +878,30 @@ class EventManagementControllerTest {
         ArgumentCaptor<Event> captor = ArgumentCaptor.forClass(Event.class);
         verify(eventRepository).saveAndFlush(captor.capture());
         return captor.getValue();
+    }
+
+    /** Lets both writes of a cancellation return the instance it was handed, and lets phase two read it back. */
+    private void stubCancellationWrites(Event event) {
+        when(eventRepository.saveAndFlush(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(eventRepository.findById(EVENT_ID)).thenReturn(Optional.of(event));
+    }
+
+    /**
+     * The event as the cancellation left it. A cancellation writes twice - mark and settle - so the
+     * capture accepts more than one call, and in this slice both writes carry the same instance.
+     */
+    private Event capturedCancellationWrite() {
+        ArgumentCaptor<Event> captor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository, atLeastOnce()).saveAndFlush(captor.capture());
+        return captor.getValue();
+    }
+
+    private MockHttpServletRequestBuilder cancelAsOrganizer(String reasonJson) {
+        return post("/api/events/" + EVENT_ID + "/cancel")
+                .header(USER_ID_HEADER, "7")
+                .header(USER_ROLE_HEADER, ORGANIZER)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\": " + reasonJson + "}");
     }
 
     private Event ownedEvent(EventStatus status, LocalDateTime startsAt) {

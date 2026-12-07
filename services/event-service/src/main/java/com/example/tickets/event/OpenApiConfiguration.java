@@ -18,7 +18,10 @@ import org.springframework.context.annotation.Configuration;
  * Problem Detail the central status guard answers for a transition the current event status does not
  * allow (issue #163); 1.5.0 adds {@code PUT /api/events/{id}/management} for editing a draft and
  * {@code DELETE /api/events/{id}/management} for deleting one that handed out no tickets, both
- * answered 409 when the status guard or the taken tickets block the change (issue #168).
+ * answered 409 when the status guard or the taken tickets block the change (issue #168); 1.6.0 adds
+ * {@code POST /api/events/{id}/cancel} - cancelling a published event with a reason, answered 200 once
+ * booking-service refunded every reservation of it and 202 with refundsPending=true while those refunds
+ * are still outstanding (issue #174).
  */
 @Configuration
 class OpenApiConfiguration {
@@ -28,7 +31,8 @@ class OpenApiConfiguration {
         return new OpenAPI().info(new Info()
                 .title("Event Service API")
                 .description("Events, organizer event creation, organizer event reads, organizer event editing, "
-                        + "deleting and publishing and internal ticket reservation / release of event-service")
-                .version("1.5.0"));
+                        + "deleting, publishing and cancelling, and internal ticket reservation / release of "
+                        + "event-service")
+                .version("1.6.0"));
     }
 }

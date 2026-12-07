@@ -125,6 +125,49 @@ class OpenApiContractTest {
                 "$.paths['/api/events/{id}/publish'].post.responses['200'].content['application/json']")).isNotNull();
     }
 
+    /**
+     * Issue #174: cancelling an event takes a reason and can end three ways for the caller - refunds
+     * settled (200), refunds still running (202), or a rejection - so all of those plus the reason bounds
+     * have to be in the contract the frontend is built against.
+     */
+    @Test
+    void apiDocs_listsCancelOperationWithItsReasonBodyAndBothSuccessCodes() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/cancel'].post")).isNotNull();
+        for (String code : List.of("200", "202", "400", "401", "403", "404", "409")) {
+            assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/cancel'].post.responses['" + code + "']"))
+                    .as("response %s of POST /api/events/{id}/cancel", code)
+                    .isNotNull();
+        }
+        assertThat(JsonPath.<List<Map<String, Object>>>read(body,
+                "$.paths['/api/events/{id}/cancel'].post.parameters[?(@.name == 'X-User-Id' || @.name == 'X-User-Role')]"))
+                .hasSize(2);
+        assertThat((Object) JsonPath.read(body,
+                "$.paths['/api/events/{id}/cancel'].post.requestBody.content['application/json']"))
+                .as("cancel takes a JSON body")
+                .isNotNull();
+        assertThat((Object) JsonPath.read(body,
+                "$.paths['/api/events/{id}/cancel'].post.responses['202'].content['application/json']"))
+                .as("202 answers the same representation as 200")
+                .isNotNull();
+
+        assertThat((Object) JsonPath.read(body, "$.components.schemas['EventCancelRequest'].properties.reason"))
+                .isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.components.schemas['EventCancelRequest'].properties.reason.maxLength"))
+                .isEqualTo(500);
+        assertThat(JsonPath.<List<String>>read(body, "$.components.schemas['EventCancelRequest'].required"))
+                .contains("reason");
+        for (String field : List.of("status", "cancelReason", "refundsPending")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['EventCancelResponse'].properties['" + field + "']"))
+                    .as("EventCancelResponse.%s", field)
+                    .isNotNull();
+        }
+    }
+
     @Test
     void apiDocs_listsEditAndDeleteManagementOperationsWithUpdateRequestSchema() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
