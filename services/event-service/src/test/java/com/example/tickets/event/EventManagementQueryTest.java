@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code GET /api/events/{id}/management} (issue #158, req 4.1-4.3). Identity is resolved from the
  * gateway headers exactly as for creation, so 401/403 need no repository call; a foreign owner, a
  * seeded row without an owner and an unknown id all collapse into the one 404 body. The real
- * {@link EventService} is imported, only the repository is mocked.
+ * {@link EventService} is imported, only the repositories are mocked.
  */
 @WebMvcTest(EventManagementController.class)
 @Import({IdentityConfiguration.class, EventService.class, EventStatusGuard.class, EventCancellationService.class})
@@ -51,6 +51,12 @@ class EventManagementQueryTest {
 
     @MockitoBean
     private EventRepository eventRepository;
+
+    @MockitoBean
+    private SectorRepository sectorRepository;
+
+    @MockitoBean
+    private SeatRepository seatRepository;
 
     @MockitoBean
     private SeatHoldRepository seatHoldRepository;

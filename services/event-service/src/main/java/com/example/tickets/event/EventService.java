@@ -24,13 +24,18 @@ class EventService {
     private static final Logger log = LoggerFactory.getLogger(EventService.class);
 
     private final EventRepository eventRepository;
+    private final SeatRepository seatRepository;
+    private final SectorRepository sectorRepository;
     private final SeatHoldRepository seatHoldRepository;
     private final EventStatusGuard statusGuard;
     private final Clock clock;
 
-    EventService(EventRepository eventRepository, SeatHoldRepository seatHoldRepository,
+    EventService(EventRepository eventRepository, SeatRepository seatRepository,
+                 SectorRepository sectorRepository, SeatHoldRepository seatHoldRepository,
                  EventStatusGuard statusGuard, Clock clock) {
         this.eventRepository = eventRepository;
+        this.seatRepository = seatRepository;
+        this.sectorRepository = sectorRepository;
         this.seatHoldRepository = seatHoldRepository;
         this.statusGuard = statusGuard;
         this.clock = clock;
@@ -40,6 +45,13 @@ class EventService {
      * Persists a DRAFT event owned by {@code principal}. {@code startsAt} has to be strictly in the
      * future compared with the injected clock, otherwise the request is rejected with a field-level
      * 400 (req 3.2).
+     *
+     * <p>The event never exists without a seating plan (issue #175, req 1.1/1.3): in the very same
+     * transaction the event row is written in, the event gets the one default sector of
+     * {@link DefaultSeatingPlan} priced with the request's price and {@code capacity} free seats in
+     * rows of ten. A rejected or rolled back creation therefore leaves neither an event nor any seat
+     * behind, and the seat map of a fresh event is immediately bookable instead of falling back to
+     * the legacy {@code availableTickets} counter.
      */
     @Transactional
     Event createDraft(AuthenticatedPrincipal principal, EventCreateRequest request) {
@@ -61,8 +73,12 @@ class EventService {
         event.setOwnerId(principal.userId());
         event.setCancellationPending(false);
         Event saved = eventRepository.save(event);
-        log.info("Created draft event {} with capacity {} for organizer {}",
-                saved.getId(), request.capacity(), principal.userId());
+        Sector sector = DefaultSeatingPlan.newSector(saved.getId(), request.price());
+        List<Seat> seats = DefaultSeatingPlan.newSeats(saved.getId(), sector, request.capacity());
+        sectorRepository.save(sector);
+        seatRepository.saveAll(seats);
+        log.info("Created draft event {} with capacity {} and a default plan of {} seats in sector {} for organizer {}",
+                saved.getId(), request.capacity(), seats.size(), sector.getId(), principal.userId());
         return saved;
     }
 
