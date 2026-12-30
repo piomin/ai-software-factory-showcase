@@ -27,6 +27,10 @@ spring:
             - id: event-service
               uri: ${EVENT_SERVICE_URL:http://event-service:8080}
               predicates:
+                # Public and organizer event paths only; since issue #239 the inter-service calls
+                # (reservations, ticket-release, seat hold/sell/release) live under
+                # /internal/events/** on event-service and are not routed here, so a browser token
+                # can never reach them.
                 - Path=/api/events,/api/events/**
             - id: booking-service
               uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}

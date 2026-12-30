@@ -131,12 +131,12 @@ class SeatHoldCancellationTest {
     }
 
     private String holdPath(String holdId, String action) {
-        return "/api/events/" + eventId + "/seat-holds/" + holdId + "/" + action;
+        return "/internal/events/" + eventId + "/seat-holds/" + holdId + "/" + action;
     }
 
     private String holdSeats(List<Long> seatIds) throws Exception {
         String body = "{\"seats\":[" + seatIds.stream().map(String::valueOf).collect(Collectors.joining(",")) + "]}";
-        MvcResult result = mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        MvcResult result = mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())

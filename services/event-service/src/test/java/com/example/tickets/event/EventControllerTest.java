@@ -34,8 +34,10 @@ class EventControllerTest {
     private final SectorRepository sectorRepository = Mockito.mock(SectorRepository.class);
     private final SeatRepository seatRepository = Mockito.mock(SeatRepository.class);
     private final EventController controller = new EventController(repository, CLOCK, sectorRepository,
-            seatRepository, new EventAvailabilityService(seatRepository),
-            new TicketCountService(repository, seatRepository, CLOCK));
+            seatRepository, new EventAvailabilityService(seatRepository));
+    private final InternalEventController internalController = new InternalEventController(repository,
+            new TicketCountService(repository, seatRepository, CLOCK),
+            new EventAvailabilityService(seatRepository));
 
     @Test
     void listEvents_mapsPublicFieldsOfPublishedEvents() {
@@ -153,7 +155,7 @@ class EventControllerTest {
         when(repository.findById(1L)).thenReturn(Optional.of(eventBefore), Optional.of(eventAfter));
         when(repository.decreaseAvailableTickets(1L, 2)).thenReturn(1);
 
-        var result = controller.reserveTickets(1L, new EventReservationRequest(2));
+        var result = internalController.reserveTickets(1L, new EventReservationRequest(2));
 
         assertThat(result.getStatusCode().value()).isEqualTo(201);
         assertThat(result.getBody().ticketsReserved()).isEqualTo(2);
@@ -164,7 +166,7 @@ class EventControllerTest {
     void reserveTickets_eventNotFound_throws404() {
         when(repository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> controller.reserveTickets(999L, new EventReservationRequest(2)))
+        assertThatThrownBy(() -> internalController.reserveTickets(999L, new EventReservationRequest(2)))
                 .isInstanceOf(EventNotFoundException.class)
                 .hasMessage("Event not found for id: 999");
     }
@@ -177,7 +179,7 @@ class EventControllerTest {
         when(repository.decreaseAvailableTickets(1L, 10)).thenReturn(0);
 
         assertThatExceptionOfType(NotEnoughTicketsException.class)
-                .isThrownBy(() -> controller.reserveTickets(1L, new EventReservationRequest(10)))
+                .isThrownBy(() -> internalController.reserveTickets(1L, new EventReservationRequest(10)))
                 .satisfies(ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
 
         verify(repository).decreaseAvailableTickets(1L, 10);
@@ -208,7 +210,7 @@ class EventControllerTest {
         Event cancelled = event(5L, "Opera Gala", "Grand Theatre", STARTS_IN_FUTURE, 120, "50.00", EventStatus.CANCELLED);
         when(repository.findById(5L)).thenReturn(Optional.of(cancelled));
 
-        mockMvc().perform(post("/api/events/5/reservations")
+        mockMvc().perform(post("/internal/events/5/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -231,7 +233,7 @@ class EventControllerTest {
         when(repository.findById(1L)).thenReturn(Optional.of(event));
         when(repository.increaseAvailableTickets(1L, 2)).thenReturn(1);
 
-        var result = controller.releaseTickets(1L, new TicketReleaseRequest(2));
+        var result = internalController.releaseTickets(1L, new TicketReleaseRequest(2));
 
         assertThat(result.getStatusCode().value()).isEqualTo(204);
         verify(repository).increaseAvailableTickets(1L, 2);
@@ -244,7 +246,7 @@ class EventControllerTest {
         when(repository.findById(5L)).thenReturn(Optional.of(cancelled));
         when(repository.increaseAvailableTickets(5L, 2)).thenReturn(1);
 
-        var result = controller.releaseTickets(5L, new TicketReleaseRequest(2));
+        var result = internalController.releaseTickets(5L, new TicketReleaseRequest(2));
 
         assertThat(result.getStatusCode().value()).isEqualTo(204);
         verify(repository).increaseAvailableTickets(5L, 2);
@@ -254,7 +256,7 @@ class EventControllerTest {
     void releaseTickets_eventNotFound_throws404() {
         when(repository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> controller.releaseTickets(999L, new TicketReleaseRequest(2)))
+        assertThatThrownBy(() -> internalController.releaseTickets(999L, new TicketReleaseRequest(2)))
                 .isInstanceOf(EventNotFoundException.class)
                 .hasMessage("Event not found for id: 999");
 
@@ -269,7 +271,7 @@ class EventControllerTest {
         when(repository.findById(1L)).thenReturn(Optional.of(eventBefore)).thenReturn(Optional.of(eventAfter));
         when(repository.decreaseAvailableTickets(1L, 2)).thenReturn(1);
 
-        mockMvc().perform(post("/api/events/1/reservations")
+        mockMvc().perform(post("/internal/events/1/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -310,7 +312,7 @@ class EventControllerTest {
     }
 
     private void assertRejectedReservation(String requestBody) throws Exception {
-        mockMvc().perform(post("/api/events/1/reservations")
+        mockMvc().perform(post("/internal/events/1/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest())
@@ -324,7 +326,7 @@ class EventControllerTest {
     private void assertNotReservable(Event event) {
         when(repository.findById(event.getId())).thenReturn(Optional.of(event));
 
-        assertThatThrownBy(() -> controller.reserveTickets(event.getId(), new EventReservationRequest(2)))
+        assertThatThrownBy(() -> internalController.reserveTickets(event.getId(), new EventReservationRequest(2)))
                 .isInstanceOf(EventNotReservableException.class)
                 .hasMessage("Event " + event.getId()
                         + " is not reservable; only published events that have not started can be reserved");
@@ -343,7 +345,7 @@ class EventControllerTest {
     }
 
     private MockMvc mockMvc() {
-        return MockMvcBuilders.standaloneSetup(controller)
+        return MockMvcBuilders.standaloneSetup(controller, internalController)
                 .setControllerAdvice(new EventExceptionHandler())
                 .build();
     }

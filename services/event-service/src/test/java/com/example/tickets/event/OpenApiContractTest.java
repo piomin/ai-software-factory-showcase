@@ -71,9 +71,9 @@ class OpenApiContractTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(body).contains("/api/events/{eventId}/seat-hold");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("/internal/events/{eventId}/seat-hold");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/sell");
         assertThat(body).contains("\"SeatHoldRequest\"");
         assertThat(body).contains("\"SeatHoldResponse\"");
     }
@@ -258,24 +258,24 @@ class OpenApiContractTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        String reservation = JsonPath.read(body, "$.paths['/api/events/{id}/reservations'].post.description");
+        String reservation = JsonPath.read(body, "$.paths['/internal/events/{id}/reservations'].post.description");
         assertThat(reservation)
-                .as("POST /api/events/{id}/reservations documents the pool shared with the seat holds")
+                .as("POST /internal/events/{id}/reservations documents the pool shared with the seat holds")
                 .contains("seat holds share one pool")
                 .contains("HELD");
         assertThat(JsonPath.<String>read(body,
-                "$.paths['/api/events/{id}/reservations'].post.responses['409'].description"))
+                "$.paths['/internal/events/{id}/reservations'].post.responses['409'].description"))
                 .as("the sold-out answer documents that an exhausted pool changes nothing")
                 .contains("nothing was reserved")
                 .contains("no seat was held");
 
-        String release = JsonPath.read(body, "$.paths['/api/events/{id}/ticket-release'].post.description");
+        String release = JsonPath.read(body, "$.paths['/internal/events/{id}/ticket-release'].post.description");
         assertThat(release)
-                .as("POST /api/events/{id}/ticket-release documents the one-credit rule")
+                .as("POST /internal/events/{id}/ticket-release documents the one-credit rule")
                 .contains("frees")
                 .contains("counted twice");
 
-        String hold = JsonPath.read(body, "$.paths['/api/events/{eventId}/seat-hold'].post.description");
+        String hold = JsonPath.read(body, "$.paths['/internal/events/{eventId}/seat-hold'].post.description");
         assertThat(hold)
                 .as("POST /api/events/{eventId}/seat-hold documents the pool shared with the quantity path")
                 .contains("same pool")

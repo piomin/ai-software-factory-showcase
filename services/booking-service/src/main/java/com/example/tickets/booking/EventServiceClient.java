@@ -94,7 +94,7 @@ class EventServiceClient {
 
     void releaseTickets(long eventId, int tickets) {
         try {
-            URI uri = URI.create("/api/events/" + eventId + "/ticket-release");
+            URI uri = URI.create("/internal/events/" + eventId + "/ticket-release");
             restClient.post()
                     .uri(uri)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
@@ -124,7 +124,7 @@ class EventServiceClient {
      */
     SeatHoldResponse holdSeats(long eventId, List<Long> seatIds) {
         try {
-            URI uri = URI.create("/api/events/" + eventId + "/seat-hold");
+            URI uri = URI.create("/internal/events/" + eventId + "/seat-hold");
             return restClient.post()
                     .uri(uri)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
@@ -169,7 +169,7 @@ class EventServiceClient {
 
     private void postToHold(long eventId, String holdId, String action) {
         try {
-            URI uri = URI.create("/api/events/" + eventId + "/seat-holds/" + holdId + "/" + action);
+            URI uri = URI.create("/internal/events/" + eventId + "/seat-holds/" + holdId + "/" + action);
             restClient.post()
                     .uri(uri)
                     .retrieve()
@@ -220,7 +220,7 @@ class EventServiceClient {
 
     EventReservationResponse reserveTickets(long eventId, int tickets) {
         try {
-            URI uri = URI.create("/api/events/" + eventId + "/reservations");
+            URI uri = URI.create("/internal/events/" + eventId + "/reservations");
             return restClient.post()
                     .uri(uri)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)

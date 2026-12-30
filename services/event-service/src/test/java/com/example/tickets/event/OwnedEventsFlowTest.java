@@ -71,7 +71,7 @@ class OwnedEventsFlowTest {
     void reservationThenRelease_movesSoldAndAvailableCounters() throws Exception {
         Event event = ownedEvent("Flow Fest", EventStatus.PUBLISHED, 10, 0, OWNER);
 
-        mockMvc.perform(post("/api/events/" + event.getId() + "/reservations")
+        mockMvc.perform(post("/internal/events/" + event.getId() + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tickets\": 3}"))
                 .andExpect(status().isCreated());
@@ -81,7 +81,7 @@ class OwnedEventsFlowTest {
         assertThat(afterReserve.path("availableTickets").asInt()).isEqualTo(7);
         assertThat(afterReserve.path("capacity").asInt()).isEqualTo(10);
 
-        mockMvc.perform(post("/api/events/" + event.getId() + "/ticket-release")
+        mockMvc.perform(post("/internal/events/" + event.getId() + "/ticket-release")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tickets\": 3}"))
                 .andExpect(status().isNoContent());

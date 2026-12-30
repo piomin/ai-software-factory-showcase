@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * {@code com.sun.net.httpserver} upstreams and login-token helpers shared by the gateway tests.
@@ -52,9 +53,30 @@ final class TestUpstreams {
     }
 
     static HttpServer startUpstream(String prefix) throws IOException {
+        return startUpstream(prefix, path -> false);
+    }
+
+    /**
+     * Event-service upstream that answers 404 on the paths that moved to the unrouted
+     * {@code /internal/events/**} namespace with issue #239, so gateway tests see exactly what the
+     * real event-service answers after the move: the former {@code /api/events/{id}/reservations},
+     * {@code ticket-release} and {@code seat-hold(s)} paths no longer exist there.
+     */
+    static HttpServer startEventUpstream() throws IOException {
+        return startUpstream("event", path -> path.startsWith("/api/events/")
+                && (path.endsWith("/seat-hold") || path.contains("/seat-holds/")
+                    || path.endsWith("/reservations") || path.endsWith("/ticket-release")));
+    }
+
+    private static HttpServer startUpstream(String prefix, Predicate<String> removedPaths) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(BIND_ADDRESS, 0), 0);
         server.createContext("/", exchange -> {
-            StringBuilder marker = new StringBuilder(prefix).append(':').append(exchange.getRequestURI().getPath());
+            String path = exchange.getRequestURI().getPath();
+            if (removedPaths.test(path)) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            StringBuilder marker = new StringBuilder(prefix).append(':').append(path);
             appendIdentity(marker, "customer", exchange.getRequestHeaders().getFirst("X-Customer-Id"));
             appendIdentity(marker, "email", exchange.getRequestHeaders().getFirst("X-Customer-Email"));
             appendIdentity(marker, "name", exchange.getRequestHeaders().getFirst("X-Customer-Name"));

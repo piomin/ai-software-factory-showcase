@@ -134,7 +134,7 @@ class MixedHoldAndCountReservationTest {
         assertPool(eventId, 1, 9);
         List<Long> requested = seatIds(eventId, 10).subList(8, 10);
 
-        mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(seatIdsBody(requested)))
                 .andExpect(status().isConflict());
@@ -235,7 +235,7 @@ class MixedHoldAndCountReservationTest {
     }
 
     private String holdSeats(long eventId, List<Long> seatIds) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        MvcResult result = mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(seatIdsBody(seatIds)))
                 .andExpect(status().isCreated())
@@ -244,18 +244,18 @@ class MixedHoldAndCountReservationTest {
     }
 
     private ResultActions releaseHold(long eventId, String holdId) throws Exception {
-        return mockMvc.perform(post("/api/events/" + eventId + "/seat-holds/" + holdId + "/release"))
+        return mockMvc.perform(post("/internal/events/" + eventId + "/seat-holds/" + holdId + "/release"))
                 .andExpect(status().isNoContent());
     }
 
     private ResultActions reserveByCount(long eventId, int tickets) throws Exception {
-        return mockMvc.perform(post("/api/events/" + eventId + "/reservations")
+        return mockMvc.perform(post("/internal/events/" + eventId + "/reservations")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"tickets\": " + tickets + "}"));
     }
 
     private ResultActions releaseByCount(long eventId, int tickets) throws Exception {
-        return mockMvc.perform(post("/api/events/" + eventId + "/ticket-release")
+        return mockMvc.perform(post("/internal/events/" + eventId + "/ticket-release")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"tickets\": " + tickets + "}"));
     }

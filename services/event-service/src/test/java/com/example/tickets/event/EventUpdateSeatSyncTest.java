@@ -153,7 +153,7 @@ class EventUpdateSeatSyncTest {
         long eventId = createDraft("Held Seats Fest", 12);
         publish(eventId);
         List<Long> heldIds = seatsOf(eventId).stream().map(Seat::getId).limit(2).toList();
-        mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(seatIdsBody(heldIds)))
                 .andExpect(status().isCreated())
@@ -193,7 +193,7 @@ class EventUpdateSeatSyncTest {
                 .andExpect(jsonPath("$.seats[?(@.price != 99.00)]").isEmpty());
 
         long seatId = seatsOf(eventId).getFirst().getId();
-        mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(seatIdsBody(List.of(seatId))))
                 .andExpect(status().isCreated())
