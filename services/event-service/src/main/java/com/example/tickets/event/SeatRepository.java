@@ -92,6 +92,23 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     int releaseSeatsOfHold(Long eventId, String holdReference);
 
     /**
+     * Frees every seat of an event that is still HELD, dropping its hold reference, in one statement.
+     * Called when the event is cancelled so that no active hold survives a cancellation: a hold created
+     * moments before the event went {@code CANCELLED} - including one racing the cancellation - has its
+     * seats released here and its reference cleared, so nothing is left waiting to be sold. Seats already
+     * SOLD are deliberately untouched: those belong to completed bookings the refund sweep releases
+     * through {@link #releaseSeatsOfHold}, so this method never frees a paid seat or double-counts it.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE Seat s
+            SET s.status = SeatStatus.FREE, s.holdReference = NULL
+            WHERE s.eventId = :eventId AND s.status = SeatStatus.HELD
+            """)
+    int releaseHeldSeatsOfEvent(@Param("eventId") Long eventId);
+
+    /**
      * Sells the still HELD seats of a hold; the row count lets the caller detect a hold whose
      * seats are not all HELD anymore and roll back instead of selling half of them.
      */
