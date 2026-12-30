@@ -6,7 +6,8 @@
  * a published event edited or cancelled, a cancelled one only shows its reason and a finished one
  * has no actions at all. Publish and delete go through the typed API client and reload the list, so
  * the numbers shown are always the server's. Edit and cancel only emit - the form and dialog tasks
- * plug in their handlers, and until then their buttons stay disabled.
+ * plug in their handlers, and until then their buttons stay disabled. Only a published event gets a
+ * link to the door check-in screen (#256), because check-in is refused for every other state.
  *
  * The area is organizer-only: a signed-in customer never sees the list (7.5) and a `403` on the
  * organizer endpoint renders the same message instead of it.
@@ -166,6 +167,7 @@ function messageOf(reason: unknown): string {
               <template v-else-if="event.status === 'PUBLISHED'">
                 <button type="button" class="edit" :disabled="!handled('onEdit')" @click="onEditClick(event)">Edit</button>
                 <button type="button" class="cancel" :disabled="!handled('onCancel')" @click="onCancelClick(event)">Cancel</button>
+                <RouterLink class="check-in" :to="`/my-events/${event.id}/check-in`">Check-in</RouterLink>
               </template>
               <span v-else-if="event.status === 'CANCELLED'" class="cancel-reason">{{ reasonOf(event) }}</span>
               <span v-else class="no-actions">No actions</span>
@@ -197,6 +199,10 @@ function messageOf(reason: unknown): string {
 
 .actions button + button {
   margin-left: 0.25rem;
+}
+
+.check-in {
+  margin-left: 0.75rem;
 }
 
 .cancel-reason {
