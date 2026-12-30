@@ -14,6 +14,7 @@ import org.springframework.web.context.WebApplicationContext;
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -73,6 +74,34 @@ class OpenApiContractTest {
                     "$.components.schemas['TicketEventResponse'].properties['" + field + "']"))
                     .as("event field " + field + " is documented").isNotNull();
         }
+    }
+
+    /** #248: the organizer check-in contract - headers, the full answer range and the response shape. */
+    @Test
+    void apiDocs_documentsTheOrganizerCheckInEndpoint() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{eventId}/check-in'].post")).isNotNull();
+        for (String header : java.util.List.of("X-User-Id", "X-User-Role")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{eventId}/check-in'].post.parameters[?(@.name == '" + header + "')][0]"))
+                    .as("header " + header + " is documented").isNotNull();
+        }
+        for (String code : java.util.List.of("200", "400", "401", "403", "404", "409", "503")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{eventId}/check-in'].post.responses['" + code + "']"))
+                    .as("response " + code + " is documented").isNotNull();
+        }
+        for (String field : java.util.List.of("guestName", "seat", "checkedInAt")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['CheckInResponse'].properties['" + field + "']"))
+                    .as("field " + field + " is documented").isNotNull();
+        }
+        // The ticket code is the caller's input and must never appear in the answer schema.
+        assertThatThrownBy(() -> JsonPath.read(body, "$.components.schemas['CheckInResponse'].properties['code']"))
+                .isInstanceOf(com.jayway.jsonpath.PathNotFoundException.class);
     }
 
     @Test

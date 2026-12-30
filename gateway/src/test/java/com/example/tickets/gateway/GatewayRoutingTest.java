@@ -30,6 +30,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code /api/events/{id}/seat-hold} and {@code /api/events/{id}/seat-holds/{holdId}/...} ride the
  * existing {@code event-service} route and seat bookings stay on {@code booking-service}, so no
  * route in {@code application.yml} had to change.
+ *
+ * <p>Issue #248 adds the exception to that: {@code POST /api/events/{id}/check-in} is a
+ * booking-service endpoint under an event path, served by a dedicated route declared BEFORE the
+ * {@code event-service} route - everything else under {@code /api/events/**} must keep landing on
+ * event-service.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingTest {
@@ -286,6 +291,45 @@ class GatewayRoutingTest {
                 .expectStatus().isOk()
                 .expectBody(String.class)
                 .isEqualTo("event:/api/events");
+    }
+
+    /** #248: the check-in path is under /api/events but belongs to booking-service. */
+    @Test
+    void routesCheckInToBookingServiceAheadOfTheEventRoute() {
+        client.post().uri("/api/events/7/check-in")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("7", "ORGANIZER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"code\":\"door-secret\"}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("booking:/api/events/7/check-in")
+                        .contains("|user=7|role=ORGANIZER"));
+    }
+
+    /** #248: the new specific route must not swallow the rest of the event-service contract. */
+    @Test
+    void stillRoutesOtherEventPathsToEventServiceAlongsideTheCheckInRoute() {
+        client.get().uri("/api/events/7")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("event:/api/events/7");
+        client.post().uri("/api/events/7/publish")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("7", "ORGANIZER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("event:/api/events/7/publish"));
+    }
+
+    @Test
+    void rejectsCheckInWithoutToken() {
+        client.post().uri("/api/events/7/check-in")
+                .exchange()
+                .expectStatus().isUnauthorized();
     }
 
     private String bearerFor(String customerId, String role) {
