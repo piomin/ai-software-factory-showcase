@@ -58,6 +58,7 @@ class EventResponseEndpointTest {
                 .andExpect(jsonPath("$[0].description").value("Open-air rock festival on the main stadium grounds."))
                 .andExpect(jsonPath("$[0].status").value("PUBLISHED"))
                 .andExpect(jsonPath("$[0].date").value(STARTS_IN_FUTURE.toLocalDate().toString()))
+                .andExpect(jsonPath("$[0].startsAt").value(STARTS_IN_FUTURE.toString()))
                 .andExpect(jsonPath("$[0].availableTickets").value(5000))
                 .andExpect(jsonPath("$[0].price").exists())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -104,6 +105,7 @@ class EventResponseEndpointTest {
                 .andExpect(jsonPath("$.description").value("Open-air rock festival on the main stadium grounds."))
                 .andExpect(jsonPath("$.status").value("PUBLISHED"))
                 .andExpect(jsonPath("$.date").value(STARTS_IN_FUTURE.toLocalDate().toString()))
+                .andExpect(jsonPath("$.startsAt").value(STARTS_IN_FUTURE.toString()))
                 .andExpect(jsonPath("$.availableTickets").value(200))
                 .andExpect(jsonPath("$.price").exists());
     }
