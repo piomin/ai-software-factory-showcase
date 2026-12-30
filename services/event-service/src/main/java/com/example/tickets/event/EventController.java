@@ -59,17 +59,21 @@ class EventController {
     }
 
     @GetMapping("/{id}/seats")
-    @Operation(summary = "Get the seating plan of an event",
+    @Operation(summary = "Get the seating plan of a public event",
             description = "Returns the whole plan - every sector, row and seat with its status - in a single "
-                    + "response of up to 2000 seats (no pagination).",
+                    + "response of up to 2000 seats (no pagination). Public like the event details: the plan of a "
+                    + "DRAFT or CANCELLED event is answered with the same 404 Problem Detail as an unknown id, so it "
+                    + "cannot be told apart from a missing one.",
             responses = {
-                    @ApiResponse(responseCode = "200", description = "Seating plan of the event",
+                    @ApiResponse(responseCode = "200", description = "Seating plan of the event, served for a "
+                            + "PUBLISHED event (or one already FINISHED)",
                             content = @Content(schema = @Schema(implementation = SeatMapResponse.class))),
-                    @ApiResponse(responseCode = "404", description = "Event not found",
+                    @ApiResponse(responseCode = "404", description = "Event not found - a DRAFT or CANCELLED event "
+                            + "is reported exactly like a missing one",
                             content = @Content(mediaType = "application/problem+json"))
             })
     SeatMapResponse getSeatMap(@PathVariable long id) {
-        eventRepository.findById(id).orElseThrow(() -> new EventNotFoundException(id));
+        eventRepository.findPublicById(id).orElseThrow(() -> new EventNotFoundException(id));
         List<Sector> sectors = sectorRepository.findByEventId(id);
         Map<Long, Sector> sectorsById = sectors.stream()
                 .collect(Collectors.toMap(Sector::getId, Function.identity()));

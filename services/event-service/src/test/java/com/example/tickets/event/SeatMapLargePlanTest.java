@@ -52,6 +52,9 @@ class SeatMapLargePlanTest {
 
         Event event = eventRepository.saveAndFlush(
                 new Event(null, "Marathon Fest", "Arena", LocalDate.of(2026, 5, 1), SEAT_COUNT, new BigDecimal("40.00")));
+        // The public seat map only serves published events (issue #215), so the plan is published here.
+        event.setStatus(EventStatus.PUBLISHED);
+        eventRepository.flush();
         eventId = event.getId();
         Sector sector = sectorRepository.saveAndFlush(new Sector(eventId, "Standard", new BigDecimal("40.00")));
 
