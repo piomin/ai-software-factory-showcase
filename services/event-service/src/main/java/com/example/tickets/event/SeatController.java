@@ -10,12 +10,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Seat level changes of an event. Seats are only ever changed here, and always as an all-or-nothing
- * set, so booking-service can hold, sell or release the seats it picked without racing other
- * callers for the same seat.
+ * Seat level changes of an event, internal to the platform (#239). Seats are only ever changed
+ * here, and always as an all-or-nothing set, so booking-service can hold, sell or release the seats
+ * it picked without racing other callers for the same seat. The mapping lives outside
+ * {@code /api/**} on purpose: the gateway declares no {@code /internal/**} route, so these calls
+ * are unreachable for a browser token, and no public seat write exists.
  */
 @RestController
-@RequestMapping("/api/events")
+@RequestMapping("/internal/events")
 class SeatController {
 
     private final SeatHoldService seatHoldService;

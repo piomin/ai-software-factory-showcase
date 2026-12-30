@@ -110,7 +110,7 @@ class EventControllerJsonTest {
         long id = eventIdByName(CANCELLED_EVENT);
         int before = availableTickets(id);
 
-        mockMvc().perform(post("/api/events/" + id + "/reservations")
+        mockMvc().perform(post("/internal/events/" + id + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -127,7 +127,7 @@ class EventControllerJsonTest {
 
     @Test
     void reserveTickets_onDraftEvent_isRejected() throws Exception {
-        mockMvc().perform(post("/api/events/" + eventIdByName(DRAFT_EVENT) + "/reservations")
+        mockMvc().perform(post("/internal/events/" + eventIdByName(DRAFT_EVENT) + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -140,7 +140,7 @@ class EventControllerJsonTest {
 
     @Test
     void reserveTickets_onEventThatAlreadyStarted_isRejected() throws Exception {
-        mockMvc().perform(post("/api/events/" + eventIdByName(STARTED_EVENT) + "/reservations")
+        mockMvc().perform(post("/internal/events/" + eventIdByName(STARTED_EVENT) + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

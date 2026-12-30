@@ -67,9 +67,9 @@ class OpenApiContractTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(body).contains("/api/events/{eventId}/seat-hold");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("/internal/events/{eventId}/seat-hold");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/sell");
         assertThat(body).contains("\"SeatHoldRequest\"");
         assertThat(body).contains("\"SeatHoldResponse\"");
     }

@@ -71,7 +71,7 @@ class EventAvailabilityFromSeatsTest {
     void legacyReservation_stillReservesAndKeepsAvailabilityViewsConsistent() throws Exception {
         Event event = eventWithSeats("Legacy Fest", 5, 5);
 
-        mockMvc.perform(post("/api/events/" + event.getId() + "/reservations")
+        mockMvc.perform(post("/internal/events/" + event.getId() + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -88,7 +88,7 @@ class EventAvailabilityFromSeatsTest {
         assertThat(availableTicketsInList("Legacy Fest")).isEqualTo(3);
         assertThat(seatRepository.countByEventIdAndStatus(event.getId(), SeatStatus.FREE)).isEqualTo(3);
 
-        mockMvc.perform(post("/api/events/" + event.getId() + "/reservations")
+        mockMvc.perform(post("/internal/events/" + event.getId() + "/reservations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

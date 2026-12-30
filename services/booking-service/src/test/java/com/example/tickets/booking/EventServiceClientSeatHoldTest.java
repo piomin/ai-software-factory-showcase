@@ -41,7 +41,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void releaseSeats_postsTheReleaseEndpointOfThatHold() {
-        server.expect(requestTo(BASE_URL + "/api/events/7/seat-holds/hold-1/release"))
+        server.expect(requestTo(BASE_URL + "/internal/events/7/seat-holds/hold-1/release"))
                 .andExpect(method(POST))
                 .andRespond(withSuccess());
 
@@ -52,7 +52,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void sellSeats_postsTheSellEndpointOfThatHold() {
-        server.expect(requestTo(BASE_URL + "/api/events/7/seat-holds/hold-1/sell"))
+        server.expect(requestTo(BASE_URL + "/internal/events/7/seat-holds/hold-1/sell"))
                 .andExpect(method(POST))
                 .andRespond(withSuccess());
 
@@ -63,7 +63,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void releaseSeats_unknownHold_throwsSeatHoldNotFound() {
-        server.expect(requestTo(BASE_URL + "/api/events/7/seat-holds/gone/release"))
+        server.expect(requestTo(BASE_URL + "/internal/events/7/seat-holds/gone/release"))
                 .andRespond(withStatus(HttpStatus.NOT_FOUND)
                         .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                         .body("""
@@ -79,7 +79,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void sellSeats_seatsNoLongerHeld_throwsSeatHoldConflictCarryingTheReason() {
-        server.expect(requestTo(BASE_URL + "/api/events/7/seat-holds/hold-2/sell"))
+        server.expect(requestTo(BASE_URL + "/internal/events/7/seat-holds/hold-2/sell"))
                 .andRespond(withStatus(HttpStatus.CONFLICT)
                         .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                         .body("""
@@ -96,7 +96,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void sellSeats_eventServiceDown_throwsServiceUnavailable() {
-        server.expect(requestTo(BASE_URL + "/api/events/7/seat-holds/hold-3/sell"))
+        server.expect(requestTo(BASE_URL + "/internal/events/7/seat-holds/hold-3/sell"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
 
         assertThatThrownBy(() -> client.sellSeats(7L, "hold-3"))
@@ -110,7 +110,7 @@ class EventServiceClientSeatHoldTest {
      */
     @Test
     void holdSeats_rejectedWithUnavailableSeats_reportsThoseSeats() {
-        server.expect(requestTo(BASE_URL + "/api/events/9/seat-hold"))
+        server.expect(requestTo(BASE_URL + "/internal/events/9/seat-hold"))
                 .andExpect(method(POST))
                 .andExpect(jsonPath("$.seats[0]").value(101))
                 .andExpect(jsonPath("$.seats[1]").value(102))
@@ -148,7 +148,7 @@ class EventServiceClientSeatHoldTest {
      */
     @Test
     void holdSeats_rejectedWithoutSeatList_reportsAConflictWithoutSeats() {
-        server.expect(requestTo(BASE_URL + "/api/events/9/seat-hold"))
+        server.expect(requestTo(BASE_URL + "/internal/events/9/seat-hold"))
                 .andRespond(withStatus(HttpStatus.CONFLICT)
                         .contentType(MediaType.TEXT_PLAIN)
                         .body("no problem details here"));
@@ -161,7 +161,7 @@ class EventServiceClientSeatHoldTest {
 
     @Test
     void holdSeats_accepted_returnsTheHoldWithItsPrices() {
-        server.expect(requestTo(BASE_URL + "/api/events/9/seat-hold"))
+        server.expect(requestTo(BASE_URL + "/internal/events/9/seat-hold"))
                 .andExpect(method(POST))
                 .andRespond(withStatus(HttpStatus.CREATED)
                         .contentType(MediaType.APPLICATION_JSON)

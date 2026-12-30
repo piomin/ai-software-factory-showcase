@@ -128,7 +128,7 @@ class SeatHoldCancelConcurrencyTest {
             // whether a hold beat the cancellation or not is pure timing; the invariant below has to hold
             // either way, so this is not asserted to be non-empty - a hold that won simply gets exercised here.
             for (String holdId : wonHoldIds) {
-                int sellStatus = mockMvc.perform(post("/api/events/" + eventId + "/seat-holds/" + holdId + "/sell"))
+                int sellStatus = mockMvc.perform(post("/internal/events/" + eventId + "/seat-holds/" + holdId + "/sell"))
                         .andReturn().getResponse().getStatus();
                 assertThat(sellStatus)
                         .as("hold %s of a cancelled event is never sellable", holdId)
@@ -172,7 +172,7 @@ class SeatHoldCancelConcurrencyTest {
     }
 
     private CallResult holdCall(long seatId) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+        MvcResult result = mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"seats\":[" + seatId + "]}"))
                 .andReturn();

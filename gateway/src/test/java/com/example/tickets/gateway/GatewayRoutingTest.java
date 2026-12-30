@@ -30,6 +30,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code /api/events/{id}/seat-hold} and {@code /api/events/{id}/seat-holds/{holdId}/...} ride the
  * existing {@code event-service} route and seat bookings stay on {@code booking-service}, so no
  * route in {@code application.yml} had to change.
+ *
+ * <p>Issue #239 moves the inter-service seat and ticket writes back out of the routed namespace to
+ * {@code /internal/events/**} on event-service: the gateway still declares no {@code /internal/**}
+ * route, so they are unreachable even with a valid token, and the former {@code /api/events/**}
+ * paths do not exist on the service any more - the test event upstream answers them with 404 just
+ * like the real one after the move.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingTest {
@@ -40,7 +46,7 @@ class GatewayRoutingTest {
 
     static {
         try {
-            EVENT_UPSTREAM = TestUpstreams.startUpstream("event");
+            EVENT_UPSTREAM = TestUpstreams.startEventUpstream();
             BOOKING_UPSTREAM = TestUpstreams.startUpstream("booking");
             ACCOUNT_UPSTREAM = TestUpstreams.startUpstream("account");
         } catch (IOException e) {
@@ -117,6 +123,26 @@ class GatewayRoutingTest {
                 .exchange()
                 .expectStatus().isNotFound();
         client.post().uri("/internal/reservations/cancel-event/1")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isNotFound();
+        // #239: event-service's inter-service endpoints are internal too - no token, however valid,
+        // gets them through the gateway.
+        client.post().uri("/internal/events/1/reservations")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isNotFound();
+        client.post().uri("/internal/events/1/ticket-release")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isNotFound();
+        client.post().uri("/internal/events/1/seat-hold")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"seatIds\":[101,102]}")
+                .exchange()
+                .expectStatus().isNotFound();
+        client.post().uri("/internal/events/1/seat-holds/hold-1/sell")
                 .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
                 .exchange()
                 .expectStatus().isNotFound();
@@ -215,32 +241,48 @@ class GatewayRoutingTest {
                 .isEqualTo("event:/api/events/1/seats");
     }
 
+    /**
+     * #239 flipped this from "routesSeatHoldToEventServiceWithForwardedIdentity": the seat writes
+     * moved to {@code /internal/events/**}, so on the routed {@code /api/events/**} namespace the
+     * event-service answers 404 - even with a valid customer token, nothing reaches a handler any
+     * more (the test upstream mimics the moved service).
+     */
     @Test
-    void routesSeatHoldToEventServiceWithForwardedIdentity() {
+    void formerSeatWritePathsUnderApiEventsNoLongerReachAHandlerEvenWithValidToken() {
         client.post().uri("/api/events/1/seat-hold")
                 .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"seatIds\":[101,102]}")
                 .exchange()
-                .expectStatus().isOk()
-                .expectBody(String.class)
-                .consumeWith(result -> assertThat(result.getResponseBody())
-                        .startsWith("event:/api/events/1/seat-hold")
-                        .contains("|user=42|role=CUSTOMER"));
-    }
-
-    @Test
-    void routesSeatHoldReleaseToEventServiceWithForwardedIdentity() {
+                .expectStatus().isNotFound();
         client.post().uri("/api/events/1/seat-holds/abc/release")
                 .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue("{}")
                 .exchange()
-                .expectStatus().isOk()
-                .expectBody(String.class)
-                .consumeWith(result -> assertThat(result.getResponseBody())
-                        .startsWith("event:/api/events/1/seat-holds/abc/release")
-                        .contains("|user=42|role=CUSTOMER"));
+                .expectStatus().isNotFound();
+        client.post().uri("/api/events/1/seat-holds/abc/sell")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isNotFound();
+    }
+
+    /**
+     * #239: the ticket-count calls of booking-service left the routed namespace too - the former
+     * paths only ever 404, never forward, whatever token the caller carries.
+     */
+    @Test
+    void formerTicketCountPathsUnderApiEventsNoLongerReachAHandlerEvenWithValidToken() {
+        client.post().uri("/api/events/1/reservations")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"tickets\":2}")
+                .exchange()
+                .expectStatus().isNotFound();
+        client.post().uri("/api/events/1/ticket-release")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"tickets\":2}")
+                .exchange()
+                .expectStatus().isNotFound();
     }
 
     @Test
@@ -257,6 +299,11 @@ class GatewayRoutingTest {
                         .contains("|user=42|role=CUSTOMER"));
     }
 
+    /**
+     * Even though the seat write handlers moved away (#239), the gateway still demands a token for
+     * everything under {@code /api/events/**} that is not public - an anonymous caller is rejected
+     * before the unrouted path even matters.
+     */
     @Test
     void rejectsSeatWritesWithoutToken() {
         client.post().uri("/api/events/1/seat-hold")

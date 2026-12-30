@@ -387,7 +387,7 @@ class SeatHoldEndpointTest {
 
     @Test
     void holdSeats_unknownEvent_returns404() throws Exception {
-        mockMvc.perform(post("/api/events/999999/seat-hold")
+        mockMvc.perform(post("/internal/events/999999/seat-hold")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(seatsJson(List.of(1L, 2L))))
                 .andExpect(status().isNotFound())
@@ -465,7 +465,7 @@ class SeatHoldEndpointTest {
     void releaseHold_ofAnotherEvent_returns404() throws Exception {
         String holdId = holdSeats(seatIds(eventId, 1));
 
-        mockMvc.perform(post("/api/events/" + otherEventId + "/seat-holds/" + holdId + "/release"))
+        mockMvc.perform(post("/internal/events/" + otherEventId + "/seat-holds/" + holdId + "/release"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.title").value("Seat Hold Not Found"));
 
@@ -549,7 +549,7 @@ class SeatHoldEndpointTest {
     }
 
     private MockHttpServletRequestBuilder hold(List<Long> seatIds) {
-        return post("/api/events/" + eventId + "/seat-hold")
+        return post("/internal/events/" + eventId + "/seat-hold")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(seatsJson(seatIds));
     }
@@ -559,7 +559,7 @@ class SeatHoldEndpointTest {
     }
 
     private String holdPath(String holdId, String action) {
-        return "/api/events/" + eventId + "/seat-holds/" + holdId + "/" + action;
+        return "/internal/events/" + eventId + "/seat-holds/" + holdId + "/" + action;
     }
 
     private String holdSeats(List<Long> seatIds) throws Exception {

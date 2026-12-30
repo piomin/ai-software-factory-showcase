@@ -28,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice test of the OpenAPI contract of event-service. Springdoc is not part of the
  * {@code @WebMvcTest} auto-configuration set, so its configuration is imported explicitly.
  */
-@WebMvcTest({EventController.class, EventManagementController.class, SeatController.class})
+@WebMvcTest({EventController.class, EventManagementController.class, SeatController.class,
+        InternalEventController.class})
 @Import({OpenApiConfiguration.class, IdentityConfiguration.class, TimeConfiguration.class})
 @ImportAutoConfiguration({SpringDocConfigProperties.class, SpringDocConfiguration.class,
         SpringDocSpecPropertiesConfiguration.class, SpringDocWebMvcConfiguration.class})
@@ -66,13 +67,16 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("\"title\":\"Event Service API\"");
-        assertThat(body).contains("\"version\":\"1.6.0\"");
+        assertThat(body).contains("\"version\":\"1.7.0\"");
         assertThat(body).contains("/api/events");
         assertThat(body).contains("/api/events/{id}");
-        assertThat(body).contains("/api/events/{id}/reservations");
-        assertThat(body).contains("/api/events/{id}/ticket-release");
+        assertThat(body).contains("/internal/events/{id}/reservations");
+        assertThat(body).contains("/internal/events/{id}/ticket-release");
         assertThat(body).contains("/api/events/{id}/publish");
         assertThat(body).contains("/api/events/{id}/cancel");
+        // #239: the inter-service calls left the gateway-reachable /api/events namespace.
+        assertThat(body).doesNotContain("/api/events/{id}/reservations");
+        assertThat(body).doesNotContain("/api/events/{id}/ticket-release");
     }
 
     @Test
@@ -137,9 +141,9 @@ class OpenApiDocsEndpointTest {
     void apiDocs_listsSeatHoldEndpointsWithSchemas() throws Exception {
         String body = apiDocs();
 
-        assertThat(body).contains("/api/events/{eventId}/seat-hold");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/release");
-        assertThat(body).contains("/api/events/{eventId}/seat-holds/{holdId}/sell");
+        assertThat(body).contains("/internal/events/{eventId}/seat-hold");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/release");
+        assertThat(body).contains("/internal/events/{eventId}/seat-holds/{holdId}/sell");
         assertThat(body).contains("\"SeatHoldRequest\"");
         assertThat(body).contains("\"SeatHoldResponse\"");
         assertThat(body).contains("\"SeatHoldSeatResponse\"");
@@ -154,6 +158,8 @@ class OpenApiDocsEndpointTest {
 
         assertThat(body).doesNotContain("/api/events/{id}/seating-plan");
         assertThat(body).doesNotContain("/api/bookings");
+        // #239: seat writes are internal now; the contract must not list them under /api/events.
+        assertThat(body).doesNotContain("/api/events/{eventId}/seat-hold");
     }
 
     private static Optional<Map<String, Object>> headerParameter(String body, String name) {

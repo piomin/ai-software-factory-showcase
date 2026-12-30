@@ -79,7 +79,7 @@ class SeatHoldConcurrencyTest {
                     ready.countDown();
                     start.await(10, TimeUnit.SECONDS);
                     try {
-                        int status = mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+                        int status = mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(body))
                                 .andReturn().getResponse().getStatus();
@@ -164,7 +164,7 @@ class SeatHoldConcurrencyTest {
                     ready.countDown();
                     start.await(10, TimeUnit.SECONDS);
                     try {
-                        int status = mockMvc.perform(post("/api/events/" + eventId + "/seat-hold")
+                        int status = mockMvc.perform(post("/internal/events/" + eventId + "/seat-hold")
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(body))
                                 .andReturn().getResponse().getStatus();
