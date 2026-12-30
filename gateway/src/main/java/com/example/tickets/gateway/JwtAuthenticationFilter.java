@@ -37,8 +37,11 @@ import java.util.Locale;
  * (RFC 9457) straight from the gateway and the request is never forwarded. Client-supplied identity
  * headers are always dropped first, so the identity cannot be spoofed (also on public routes, where
  * no identity is forwarded at all). The role is taken from the token's {@code role} claim and
- * forwarded only when present; deciding what a role may do stays inside the owning service.
- * No service database is touched (N3) and no state is kept in the gateway (N4).
+ * forwarded only when present; deciding what a role may do stays inside the owning service - with
+ * one exception added by issue #248: the configured {@link GatewayAuthProperties#organizerPaths()}
+ * (the ticket check-in door endpoint) are answered with 403 at the gateway when the verified token
+ * carries no ORGANIZER role, so door traffic from an ordinary customer never even reaches a
+ * service. No service database is touched (N3) and no state is kept in the gateway (N4).
  */
 class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
@@ -51,12 +54,14 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     private static final List<String> IDENTITY_HEADERS = List.of(
             CUSTOMER_ID_HEADER, CUSTOMER_EMAIL_HEADER, CUSTOMER_NAME_HEADER, USER_ID_HEADER, USER_ROLE_HEADER);
     private static final String ROLE_CLAIM = "role";
+    private static final String ORGANIZER_ROLE = "ORGANIZER";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
     private static final PathPatternParser PATTERN_PARSER = new PathPatternParser();
 
     private final SecretKey key;
-    private final List<PublicPath> publicPaths;
+    private final List<MethodPath> publicPaths;
+    private final List<MethodPath> organizerPaths;
 
     JwtAuthenticationFilter(String secret, GatewayAuthProperties properties) {
         if (secret == null || secret.isBlank()) {
@@ -64,7 +69,8 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     "account.jwt.secret must be configured (set ACCOUNT_JWT_SECRET); refusing to start");
         }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-        this.publicPaths = properties.publicPaths().stream().map(PublicPath::parse).toList();
+        this.publicPaths = properties.publicPaths().stream().map(MethodPath::parse).toList();
+        this.organizerPaths = properties.organizerPaths().stream().map(MethodPath::parse).toList();
     }
 
     @Override
@@ -92,6 +98,16 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             log.debug("Rejected token without a subject for {} {}", request.getMethod(), request.getPath());
             return unauthorized(exchange, "The token has no subject");
         }
+        // #248: the door endpoint is ORGANIZER-only already at the gateway; only the claim type is
+        // logged, never its value.
+        if (matches(organizerPaths, request)) {
+            String role = claims.get(ROLE_CLAIM, String.class);
+            if (role == null || !role.trim().equalsIgnoreCase(ORGANIZER_ROLE)) {
+                log.debug("Refused organizer path {} {} for a token without the organizer role",
+                        request.getMethod(), request.getPath());
+                return forbidden(exchange);
+            }
+        }
         return chain.filter(forwardIdentity(exchange, claims));
     }
 
@@ -101,7 +117,11 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     private boolean isPublic(ServerHttpRequest request) {
-        return publicPaths.stream().anyMatch(publicPath -> publicPath.matches(request));
+        return matches(publicPaths, request);
+    }
+
+    private static boolean matches(List<MethodPath> paths, ServerHttpRequest request) {
+        return paths.stream().anyMatch(path -> path.matches(request));
     }
 
     private ServerWebExchange withoutIdentityHeaders(ServerWebExchange exchange) {
@@ -142,6 +162,20 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     /**
+     * #248: an authenticated caller whose token lacks the ORGANIZER role on an organizer path;
+     * mirrors the services' RFC 9457 forbidden answer including the {@code requiredRole} property.
+     */
+    private Mono<Void> forbidden(ServerWebExchange exchange) {
+        ServerHttpResponse response = exchange.getResponse();
+        response.setStatusCode(HttpStatus.FORBIDDEN);
+        response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+        byte[] forbiddenBody = ("{\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,"
+                + "\"detail\":\"the ORGANIZER role is required for this request\","
+                + "\"requiredRole\":\"ORGANIZER\"}").getBytes(StandardCharsets.UTF_8);
+        return response.writeWith(Mono.just(response.bufferFactory().wrap(forbiddenBody)));
+    }
+
+    /**
      * HTTP headers cannot carry characters outside the visible ASCII range, so display names such
      * as {@code Żabka} are percent-encoded in UTF-8; plain ASCII values pass through unchanged.
      */
@@ -160,19 +194,19 @@ class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * One configured public path: an optional method restriction plus the {@code PathPattern}
-     * matched against the request path.
+     * One configured path: an optional method restriction plus the {@code PathPattern} matched
+     * against the request path; used for both the public and the organizer-only path lists.
      */
-    private record PublicPath(HttpMethod method, PathPattern pattern) {
+    private record MethodPath(HttpMethod method, PathPattern pattern) {
 
-        static PublicPath parse(String entry) {
+        static MethodPath parse(String entry) {
             String trimmed = entry.trim();
             int separator = trimmed.indexOf(' ');
             if (separator < 0) {
-                return new PublicPath(null, PATTERN_PARSER.parse(trimmed));
+                return new MethodPath(null, PATTERN_PARSER.parse(trimmed));
             }
             HttpMethod method = HttpMethod.valueOf(trimmed.substring(0, separator).trim().toUpperCase(Locale.ROOT));
-            return new PublicPath(method, PATTERN_PARSER.parse(trimmed.substring(separator + 1).trim()));
+            return new MethodPath(method, PATTERN_PARSER.parse(trimmed.substring(separator + 1).trim()));
         }
 
         boolean matches(ServerHttpRequest request) {

@@ -11,6 +11,19 @@ spring:
       server:
         webflux:
           routes:
+            # #248: the check-in door endpoint lives in booking-service although its path is under
+            # /api/events - this more specific route must be listed BEFORE the event-service one.
+            - id: booking-service-check-in
+              uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
+              predicates:
+                - Path=/api/events/*/check-in
+            # #251: the organizer ticket list/counters live in booking-service too (it owns the
+            # tickets) - same exception as check-in: this specific path is listed BEFORE the
+            # event-service route, everything else under /api/events/** keeps going there.
+            - id: booking-service-tickets
+              uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
+              predicates:
+                - Path=/api/events/*/tickets
             - id: event-service
               uri: ${EVENT_SERVICE_URL:http://event-service:8080}
               predicates:
@@ -53,6 +66,13 @@ gateway:
       - "POST /api/accounts/register"
       - "POST /api/accounts/login"
       - "/actuator/**"
+    # #248: endpoints that need a valid token AND the ORGANIZER role claim; the gateway answers 403
+    # for any other role before routing, so an ordinary customer never reaches the door service.
+    # Same "METHOD /pattern" syntax as public-paths.
+    organizer-paths:
+      - "POST /api/events/{eventId}/check-in"
+      # #251: the organizer ticket roster is organizer-only as well.
+      - "GET /api/events/{eventId}/tickets"
 
 management:
   endpoints:

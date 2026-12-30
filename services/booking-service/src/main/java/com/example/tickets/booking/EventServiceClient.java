@@ -60,6 +60,38 @@ class EventServiceClient {
         }
     }
 
+    /**
+     * Reads the organizer-scoped management view of an event (#248, 5.1, N3), forwarding the caller's
+     * gateway-injected identity so event-service applies its own owner check: an event of another
+     * organizer, a seeded event without an owner and an unknown id are all answered 404 there and
+     * become the same {@link EventNotFoundException} here, so a check-in can never probe whose event
+     * an id is; a refused role is collapsed into that same 404 for good measure. A 503 or a failing
+     * call becomes {@link ServiceUnavailableException} so the check-in answers 503 without touching
+     * any ticket (N6).
+     */
+    OrganizerEventDetails getManagedEvent(long eventId, long userId, String role) {
+        try {
+            URI uri = URI.create("/api/events/" + eventId + "/management");
+            return restClient.get()
+                    .uri(uri)
+                    .header("X-User-Id", String.valueOf(userId))
+                    .header("X-User-Role", role == null ? "" : role)
+                    .retrieve()
+                    .onStatus(status -> status.value() == 404 || status.value() == 403, (req, res) -> {
+                        throw new EventNotFoundException(eventId);
+                    })
+                    .onStatus(status -> status.value() == 503, (req, res) -> {
+                        throw new ServiceUnavailableException("Event service is unavailable");
+                    })
+                    .body(OrganizerEventDetails.class);
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 503) {
+                throw new ServiceUnavailableException("Event service is unavailable");
+            }
+            throw e;
+        }
+    }
+
     void releaseTickets(long eventId, int tickets) {
         try {
             URI uri = URI.create("/internal/events/" + eventId + "/ticket-release");

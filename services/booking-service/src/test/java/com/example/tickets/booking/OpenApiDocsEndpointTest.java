@@ -63,8 +63,9 @@ class OpenApiDocsEndpointTest {
         assertThat(body).contains("\"title\":\"Booking Service API\"");
         // 1.1.0: ownership headers on create/list (#135); 1.2.0: owner-only 404 rule on the id
         // endpoints (#142); 1.3.0: booked seats and hold reference on bookings (#150); 1.4.0: the
-        // 409 of a refused seat hold names the unavailable seats (#156).
-        assertThat(body).contains("\"version\":\"1.4.0\"");
+        // 409 of a refused seat hold names the unavailable seats (#156); 1.5.0: the organizer
+        // ticket list with VOID-excluding counters and code-free rows (#251).
+        assertThat(body).contains("\"version\":\"1.5.0\"");
         assertThat(body).contains("/api/bookings");
         assertThat(body).contains("/api/bookings/{id}");
         assertThat(body).contains("/api/bookings/{id}/cancel");
