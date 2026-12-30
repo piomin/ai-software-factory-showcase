@@ -325,6 +325,19 @@ class GatewayRoutingTest {
                         .startsWith("event:/api/events/7/publish"));
     }
 
+    /** #251: like check-in, the organizer ticket list is booking-service data under an event path. */
+    @Test
+    void routesOrganizerTicketListToBookingServiceAheadOfTheEventRoute() {
+        client.get().uri("/api/events/7/tickets")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("7", "ORGANIZER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("booking:/api/events/7/tickets")
+                        .contains("|user=7|role=ORGANIZER"));
+    }
+
     @Test
     void rejectsCheckInWithoutToken() {
         client.post().uri("/api/events/7/check-in")

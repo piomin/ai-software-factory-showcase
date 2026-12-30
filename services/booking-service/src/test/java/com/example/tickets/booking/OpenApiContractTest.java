@@ -104,6 +104,40 @@ class OpenApiContractTest {
                 .isInstanceOf(com.jayway.jsonpath.PathNotFoundException.class);
     }
 
+    /** #251: the organizer ticket list contract - headers, answer range, counters and code-free rows. */
+    @Test
+    void apiDocs_documentsTheOrganizerTicketListEndpoint() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{eventId}/tickets'].get")).isNotNull();
+        for (String header : java.util.List.of("X-User-Id", "X-User-Role")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{eventId}/tickets'].get.parameters[?(@.name == '" + header + "')][0]"))
+                    .as("header " + header + " is documented").isNotNull();
+        }
+        for (String code : java.util.List.of("200", "401", "403", "404", "503")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/events/{eventId}/tickets'].get.responses['" + code + "']"))
+                    .as("response " + code + " is documented").isNotNull();
+        }
+        for (String field : java.util.List.of("issued", "checkedIn", "remaining", "tickets")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['OrganizerTicketListResponse'].properties['" + field + "']"))
+                    .as("counter " + field + " is documented").isNotNull();
+        }
+        for (String field : java.util.List.of("guestName", "seat", "status", "checkedInAt")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['OrganizerTicketItemResponse'].properties['" + field + "']"))
+                    .as("row field " + field + " is documented").isNotNull();
+        }
+        // N5: the roster is not a door credential - no row schema may carry a ticket code.
+        assertThatThrownBy(() ->
+                JsonPath.read(body, "$.components.schemas['OrganizerTicketItemResponse'].properties['code']"))
+                .isInstanceOf(com.jayway.jsonpath.PathNotFoundException.class);
+    }
+
     @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))

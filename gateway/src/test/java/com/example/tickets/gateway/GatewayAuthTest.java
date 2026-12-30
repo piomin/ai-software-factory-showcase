@@ -275,12 +275,13 @@ class GatewayAuthTest {
 
     /**
      * #248: the organizer-paths list is configuration, too - the gateway gate for the check-in
-     * door endpoint stays overridable instead of hardcoded.
+     * door endpoint stays overridable instead of hardcoded. #251 added the ticket roster path.
      */
     @Test
     void bindsOrganizerPathsFromConfiguration() {
         assertThat(authProperties.organizerPaths())
-                .containsExactly("POST /api/events/{eventId}/check-in");
+                .containsExactly("POST /api/events/{eventId}/check-in",
+                        "GET /api/events/{eventId}/tickets");
     }
 
     /** #248: an authenticated CUSTOMER is refused at the gateway, before any service sees it. */
@@ -330,6 +331,42 @@ class GatewayAuthTest {
                 .consumeWith(result -> assertThat(result.getResponseBody())
                         .startsWith("booking:/api/events/7/check-in")
                         .contains("|user=42|role=CUSTOMER"));
+    }
+
+    /** #251: the organizer ticket roster needs a token like any protected path. */
+    @Test
+    void rejectsTicketListWithoutToken() {
+        client.get().uri("/api/events/7/tickets")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    /** #251: an authenticated CUSTOMER is refused the roster at the gateway, before any service sees it. */
+    @Test
+    void rejectsTicketListWithCustomerTokenWithRfc9457Forbidden() {
+        client.get().uri("/api/events/7/tickets")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("42", "CUSTOMER"))
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .contains("\"status\":403")
+                        .contains("\"title\":\"Forbidden\"")
+                        .contains("\"requiredRole\":\"ORGANIZER\""));
+    }
+
+    /** #251: only the configured GET on the tickets path is role-gated; a token-less method match stays protected. */
+    @Test
+    void forwardsTicketListWithOrganizerToken() {
+        client.get().uri("/api/events/7/tickets")
+                .header(HttpHeaders.AUTHORIZATION, bearerFor("7", "ORGANIZER"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class)
+                .consumeWith(result -> assertThat(result.getResponseBody())
+                        .startsWith("booking:/api/events/7/tickets")
+                        .contains("|user=7|role=ORGANIZER"));
     }
 
     private String bearerFor(String customerId) {

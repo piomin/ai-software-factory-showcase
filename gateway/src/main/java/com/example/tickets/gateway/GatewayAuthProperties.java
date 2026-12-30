@@ -35,7 +35,8 @@ public record GatewayAuthProperties(List<String> publicPaths, List<String> organ
      * forwarded role, so a request that somehow bypasses the gateway gains nothing.
      */
     public static final List<String> DEFAULT_ORGANIZER_PATHS = List.of(
-            "POST /api/events/{eventId}/check-in");
+            "POST /api/events/{eventId}/check-in",
+            "GET /api/events/{eventId}/tickets");
 
     public GatewayAuthProperties {
         publicPaths = (publicPaths == null || publicPaths.isEmpty())
