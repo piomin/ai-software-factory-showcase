@@ -130,4 +130,15 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
             ORDER BY s.id
             """)
     List<SeatHoldSeatResponse> findHeldSeatsOfHold(Long eventId, Collection<Long> seatIds, String holdReference);
+
+    /**
+     * Removes every seat of an event in one statement and returns how many rows it deleted.
+     * Deleting a draft starts here, because {@code fk_seats_event} and {@code fk_seats_sector}
+     * both reject removing the event or its sectors while a seat row still points at them
+     * (issue #228).
+     */
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM Seat s WHERE s.eventId = :eventId")
+    int deleteAllByEventId(@Param("eventId") Long eventId);
 }
