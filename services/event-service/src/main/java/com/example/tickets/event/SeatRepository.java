@@ -16,6 +16,8 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
 
     List<Seat> findByIdIn(Collection<Long> ids);
 
+    long countByEventId(Long eventId);
+
     long countByEventIdAndStatus(Long eventId, SeatStatus status);
 
     @Query("""
@@ -185,4 +187,23 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     @Transactional
     @Query("DELETE FROM Seat s WHERE s.eventId = :eventId")
     int deleteAllByEventId(@Param("eventId") Long eventId);
+
+    /**
+     * Removes up to {@code seats} FREE seats of the event in one statement and returns how many rows it
+     * deleted - the seat-side counterpart of an organizer lowering the capacity of an event (issue #247).
+     * Only FREE seats are ever removed and the newest ones first, so a seat a customer holds or already
+     * bought keeps its row, and the caller has to make sure beforehand that the seats it wants to drop
+     * are free. The inner selection with {@code FETCH FIRST} mirrors {@link #claimFreeSeatsWithoutHold} so
+     * the statement stays portable over H2 and Postgres, which both reject {@code DELETE ... LIMIT}.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            DELETE FROM seats
+            WHERE event_id = :eventId AND status = 'FREE'
+              AND id IN (SELECT picked.id FROM (SELECT s.id FROM seats s
+                         WHERE s.event_id = :eventId AND s.status = 'FREE'
+                         ORDER BY s.id DESC FETCH FIRST :seats ROWS ONLY) picked)
+            """, nativeQuery = true)
+    int deleteFreeSeatsOfEvent(@Param("eventId") Long eventId, @Param("seats") int seats);
 }

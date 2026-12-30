@@ -25,7 +25,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=none")
 class EventResponseEndpointTest {
 
-    private static final LocalDateTime STARTS_IN_FUTURE = LocalDateTime.now().plusDays(60);
+    // whole seconds, so the ISO text the test compares with is exactly the text the serializer writes:
+    // a wall-clock nanosecond value with a trailing zero is trimmed by Jackson but not by
+    // LocalDateTime.toString(), which made this assertion fail every few dozen runs
+    private static final LocalDateTime STARTS_IN_FUTURE = LocalDateTime.now().plusDays(60).withNano(0);
 
     @Autowired
     private WebApplicationContext webApplicationContext;

@@ -12,6 +12,12 @@ public interface SectorRepository extends JpaRepository<Sector, Long> {
 
     List<Sector> findByEventId(Long eventId);
 
+    /**
+     * The sectors of an event oldest first, so the first one is the default sector the plan was created
+     * with (issue #175) and the seat map of an event with several sectors stays stable across reads.
+     */
+    List<Sector> findByEventIdOrderByIdAsc(Long eventId);
+
     long countByEventId(Long eventId);
 
     /**

@@ -108,6 +108,16 @@ class EventService {
      *       never subject to this freeze.</li>
      * </ul>
      * The mutation runs on the managed entity and is flushed by the surrounding transaction.
+     *
+     * <p>An edit is not complete while the seating plan still says what the previous draft said
+     * (issue #247, req 2.3), so the plan is brought to the new capacity and price in this very
+     * transaction (see {@link #syncSeatingPlan}): an organizer raising the capacity gets the missing
+     * seats as {@code FREE} seats of the default sector, one lowering it loses free seats, and a new
+     * price is written to the event's sectors, which is where every seat of the plan reads its price
+     * from. An event whose plan cannot follow the request - the seats already taken alone would not
+     * fit the new capacity - is rejected with the same field-level 400 naming {@code capacity} as the
+     * sold-ticket floor above, and because nothing is committed in a rolled back transaction, the
+     * event row and the plan both stay as they were.
      */
     @Transactional
     Event updateEvent(AuthenticatedPrincipal principal, long id, EventUpdateRequest request) {
@@ -137,10 +147,73 @@ class EventService {
         event.setStartsAt(request.startsAt());
         event.setPrice(request.price());
         event.setAvailableTickets(request.capacity() - event.getSoldTickets());
+        syncSeatingPlan(event, request.capacity(), request.price());
         log.info("Updated {} event {} of organizer {} to capacity {} sold {}",
                 published ? "published" : "draft", id, principal.userId(),
                 request.capacity(), event.getSoldTickets());
         return event;
+    }
+
+    /**
+     * Brings the seating plan of {@code event} to the capacity and price the organizer just asked for
+     * (issue #247, req 2.3), called from {@link #updateEvent} so it shares that write transaction: an
+     * edit either rewrites event row and plan together or, when this method refuses the request,
+     * neither.
+     *
+     * <ul>
+     *   <li><b>price</b> - a {@link Seat} has no price column of its own; the seat map and a seat hold
+     *       both read the price of the seat's sector, so writing the new price to the event's sectors
+     *       is what makes every seat - existing ones and ones held after the edit - cost the new price.
+     *       The sectors are managed entities and are flushed with the surrounding transaction.</li>
+     *   <li><b>capacity up</b> - the missing seats are appended to the default sector (the one the plan
+     *       was created with, see {@link DefaultSeatingPlan}) as {@code FREE} seats continuing the
+     *       layout of the plan, so they land after the existing seats instead of colliding with them.</li>
+     *   <li><b>capacity down</b> - only {@code FREE} seats are removed, the newest first, so a seat a
+     *       customer holds or already bought always keeps its row. When the seats that are not free
+     *       alone exceed the requested capacity the request is refused with a field-level 400 naming
+     *       {@code capacity}: the plan cannot shrink that far without throwing a taken seat out.</li>
+     * </ul>
+     *
+     * <p>An event without a seating plan - a seeded fixture or a row written before plans became part of
+     * creation - keeps working on its counters alone, the same carve-off the shared ticket pool applies
+     * (issue #238), so nothing is generated for it here.
+     */
+    private void syncSeatingPlan(Event event, int capacity, BigDecimal price) {
+        long eventId = event.getId();
+        List<Sector> sectors = sectorRepository.findByEventIdOrderByIdAsc(eventId);
+        if (sectors.isEmpty()) {
+            log.debug("Event {} has no seating plan; capacity {} and price {} reach its ticket pool only",
+                    eventId, capacity, price);
+            return;
+        }
+        Sector defaultSector = sectors.getFirst();
+        for (Sector sector : sectors) {
+            sector.setPrice(price);
+        }
+        int seats = Math.toIntExact(seatRepository.countByEventId(eventId));
+        if (seats == capacity) {
+            return;
+        }
+        if (seats < capacity) {
+            int added = capacity - seats;
+            seatRepository.saveAll(DefaultSeatingPlan.newSeats(eventId, defaultSector, seats, added));
+            log.info("Added {} free seat(s) to sector {} of event {} so its plan matches capacity {}",
+                    added, defaultSector.getId(), eventId, capacity);
+            return;
+        }
+        long free = seatRepository.countByEventIdAndStatus(eventId, SeatStatus.FREE);
+        long taken = seats - free;
+        if (taken > capacity) {
+            throw new EventValidationException("capacity", "capacity " + capacity + " would remove "
+                    + (taken - capacity) + " of the " + taken + " seats already taken of event " + eventId
+                    + "; only free seats can be removed");
+        }
+        int removed = seatRepository.deleteFreeSeatsOfEvent(eventId, seats - capacity);
+        if (removed != seats - capacity) {
+            throw new EventValidationException("capacity", "the seat plan of event " + eventId
+                    + " changed while it was being resized; retry the edit");
+        }
+        log.info("Removed {} free seat(s) of event {} so its plan matches capacity {}", removed, eventId, capacity);
     }
 
     /**
