@@ -175,6 +175,70 @@ class SeatHoldEndpointTest {
     }
 
     @Test
+    void releaseHold_afterSell_freesSoldSeatsAndMakesThemResellable() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat ->
+                assertThat(seat.getStatus()).isEqualTo(SeatStatus.SOLD));
+
+        mockMvc.perform(post(holdPath(holdId, "release")))
+                .andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat -> {
+            assertThat(seat.getStatus()).isEqualTo(SeatStatus.FREE);
+            assertThat(seat.getHoldReference()).isNull();
+        });
+
+        String nextHoldId = holdSeats(seatIds);
+        assertThat(nextHoldId).isNotEqualTo(holdId);
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat -> {
+            assertThat(seat.getStatus()).isEqualTo(SeatStatus.HELD);
+            assertThat(seat.getHoldReference()).isEqualTo(nextHoldId);
+        });
+    }
+
+    @Test
+    void releaseHold_afterSell_calledTwice_freesSoldSeatsExactlyOnce() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat -> {
+            assertThat(seat.getStatus()).isEqualTo(SeatStatus.FREE);
+            assertThat(seat.getHoldReference()).isNull();
+        });
+        assertThat(countSeats(eventId, SeatStatus.SOLD)).isZero();
+    }
+
+    @Test
+    void releaseHold_afterSell_leavesOtherBookingsSoldSeatsAlone() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 3);
+        String holdId = holdSeats(seatIds);
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+        long foreignSoldId = seatIds.get(1);
+        long orphanSoldId = seatIds.get(2);
+        jdbcTemplate.update("UPDATE seats SET status = 'SOLD', hold_reference = 'other-hold' WHERE id = ?", foreignSoldId);
+        jdbcTemplate.update("UPDATE seats SET status = 'SOLD', hold_reference = NULL WHERE id = ?", orphanSoldId);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(seatRepository.findByIdIn(List.of(seatIds.getFirst())).getFirst().getStatus())
+                .as("only the sold seat still carrying our hold reference is freed")
+                .isEqualTo(SeatStatus.FREE);
+        assertThat(seatRepository.findByIdIn(List.of(foreignSoldId)).getFirst().getStatus())
+                .as("another booking's sold seat keeps its own hold reference and stays SOLD")
+                .isEqualTo(SeatStatus.SOLD);
+        assertThat(seatRepository.findByIdIn(List.of(foreignSoldId)).getFirst().getHoldReference())
+                .isEqualTo("other-hold");
+        assertThat(seatRepository.findByIdIn(List.of(orphanSoldId)).getFirst().getStatus())
+                .isEqualTo(SeatStatus.SOLD);
+    }
+
+    @Test
     void holdSeats_withAlreadyHeldSeat_returns409ListingOnlyThatSeatAndHoldsNothing() throws Exception {
         List<Long> seatIds = seatIds(eventId, 3);
         long takenId = seatIds.get(1);

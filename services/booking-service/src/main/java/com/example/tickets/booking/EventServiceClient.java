@@ -118,8 +118,10 @@ class EventServiceClient {
 
     /**
      * Frees the seats of a hold (#156), answering 404 when event-service has no such hold for that
-     * event and 503 when it is down. Releasing a hold that was already released is not an error on
-     * the event-service side, so a retry after a failed cancel or expiry run is safe.
+     * event and 503 when it is down. event-service frees every seat still carrying this hold
+     * reference, whether it is HELD or already SOLD by a payment (#217), so cancelling a confirmed
+     * booking returns its seats to the pool. Releasing a hold that was already released is not an
+     * error on the event-service side, so a retry after a failed cancel or expiry run is safe.
      */
     void releaseSeats(long eventId, String holdId) {
         postToHold(eventId, holdId, "release");
