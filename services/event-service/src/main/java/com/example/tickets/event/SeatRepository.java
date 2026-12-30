@@ -75,17 +75,21 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     int holdFreeSeats(Long eventId, Collection<Long> seatIds, String holdReference);
 
     /**
-     * Frees the still HELD seats of a hold, dropping the hold reference. Seats that already moved
-     * on are left alone, which keeps a repeated release a no-op.
+     * Frees every seat of a hold that is still held or already sold, dropping the hold reference.
+     * Selling keeps the hold reference on the seat, so cancelling a paid booking releases those SOLD
+     * seats back to FREE and makes them resellable. Every matching row loses its reference, so a
+     * repeated release matches nothing and changes zero rows - the release is idempotent. Seats of a
+     * different or absent hold reference are never touched, so another customer's sold seat is safe.
      */
     @Modifying
     @Transactional
     @Query("""
             UPDATE Seat s
             SET s.status = SeatStatus.FREE, s.holdReference = NULL
-            WHERE s.eventId = :eventId AND s.holdReference = :holdReference AND s.status = SeatStatus.HELD
+            WHERE s.eventId = :eventId AND s.holdReference = :holdReference
+              AND s.status IN (SeatStatus.HELD, SeatStatus.SOLD)
             """)
-    int releaseHeldSeatsOfHold(Long eventId, String holdReference);
+    int releaseSeatsOfHold(Long eventId, String holdReference);
 
     /**
      * Sells the still HELD seats of a hold; the row count lets the caller detect a hold whose

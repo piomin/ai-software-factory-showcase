@@ -241,7 +241,10 @@ class SeatHoldLifecycleTest {
 
     /**
      * Positive case (req 5.2): cancelling a paid seat reservation refunds it and releases the seats it
-     * holds, again by hold reference and again only once.
+     * holds, again by hold reference and again only once. Here event-service is mocked, so this only
+     * pins the call and its hold reference - the fact that a release frees SOLD seats is proven
+     * against the real database in event-service's SeatHoldEndpointTest (#217); a full cross-service
+     * container test is deliberately deferred as not cheap.
      */
     @Test
     void cancelConfirmedSeatBooking_refundsAndReleasesTheSeatHoldOnce() {

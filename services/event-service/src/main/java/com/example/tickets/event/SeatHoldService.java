@@ -82,13 +82,15 @@ class SeatHoldService {
     }
 
     /**
-     * Frees the seats of a hold. A hold that is already released simply changes no rows, so a
-     * repeated call answers the same way; only a hold this service never issued is an error.
+     * Frees the seats of a hold, whether they are still held or were already sold by a payment - the
+     * hold reference stays on a sold seat, so cancelling a paid booking releases it back to FREE. A
+     * hold that is already released simply changes no rows, so a repeated call answers the same way;
+     * only a hold this service never issued is an error.
      */
     @Transactional
     void releaseHold(long eventId, String holdId) {
         requireHold(eventId, holdId);
-        int released = seatRepository.releaseHeldSeatsOfHold(eventId, holdId);
+        int released = seatRepository.releaseSeatsOfHold(eventId, holdId);
         log.info("Released hold {} of event {}: {} seats freed", holdId, eventId, released);
     }
 
