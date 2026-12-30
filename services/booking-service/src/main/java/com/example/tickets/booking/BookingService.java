@@ -21,6 +21,17 @@ import java.util.List;
  * <p>{@link #cancelForEventSweep(long)} exposes the same state transitions to the internal event
  * cancellation sweep (#122), one booking per transaction, sharing the single-refund rule through
  * {@link #refundOnCancellation(Booking)}.
+ *
+ * <p>Cancelling a CONFIRMED booking also settles its tickets (#231, req 3.1-3.3): a user-facing
+ * cancel refuses the booking with {@link TicketUsedException} when any ticket is already USED and
+ * otherwise voids all its VALID tickets; the event sweep voids the VALID ones, keeps the USED ones
+ * and refunds regardless. Both run in the transaction that pessimistically locks the booking row
+ * with {@link BookingRepository#findByIdForUpdate(long)}. Race with check-in (N2): the future
+ * check-in MUST take the very same booking lock before flipping a ticket to USED - then a cancel
+ * and a check-in on the same booking serialize, and whichever commits second observes the first
+ * one's ticket state (the cancel either refuses because a ticket is USED, or voids the ticket
+ * before check-in can use it). Without that shared lock the USED check and the voiding below are
+ * not race-free.
  */
 @Service
 class BookingService {
@@ -113,22 +124,50 @@ class BookingService {
         return booking;
     }
 
+    /**
+     * User-facing cancel of a CONFIRMED booking (req 3.1-3.2, N2). Runs while the caller's
+     * transaction holds the booking's pessimistic lock. A USED ticket rejects the cancel before
+     * anything is refunded; otherwise the VALID tickets are voided in this very transaction, so a
+     * concurrent check-in - which must take the same booking lock - can neither use a ticket of an
+     * already cancelled booking nor slip in between the USED check and the voiding.
+     */
     private void cancelConfirmed(Booking booking) {
         long bookingId = booking.getId();
+        if (!ticketRepository.findByBookingIdAndStatus(bookingId, TicketStatus.USED).isEmpty()) {
+            // Req 3.2: the holder already used a ticket - refuse the cancel and refund nothing.
+            throw new TicketUsedException("a ticket has already been used");
+        }
         Refund refund = refundOnCancellation(booking);
         switch (refund.outcome()) {
             case ALREADY_REFUNDED -> throw new PaymentConflictException("payment already refunded");
             case NO_PAYMENT -> {
                 // Legacy confirmed reservation (Assumption 4): no payment record, release and cancel only.
+                voidValidTickets(bookingId);
                 releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Cancelled legacy confirmed bookingId={} (no payment record)", bookingId);
             }
             case REFUNDED -> {
+                voidValidTickets(bookingId);
                 releaseReservation(booking);
                 booking.setStatus(Booking.Status.CANCELLED);
                 log.info("Refunded bookingId={} amount={} (full refund)", bookingId, refund.amount());
             }
+        }
+    }
+
+    /**
+     * Req 3.1: the VALID tickets of the cancelled booking are voided in the transaction that locks
+     * the booking, so the booking never ends up CANCELLED with live tickets. Flushes with the
+     * caller's transaction; a rollback (for example a rejected cancel) restores the old status.
+     */
+    private void voidValidTickets(long bookingId) {
+        List<Ticket> valid = ticketRepository.findByBookingIdAndStatus(bookingId, TicketStatus.VALID);
+        for (Ticket ticket : valid) {
+            ticket.setStatus(TicketStatus.VOID);
+        }
+        if (!valid.isEmpty()) {
+            log.info("Voided {} ticket(s) of bookingId={}", valid.size(), bookingId);
         }
     }
 
@@ -193,6 +232,11 @@ class BookingService {
      * release the event service cannot answer - rolls back only that booking, leaving it in its old
      * status so a retry can finish it, while everything processed before stays committed (N3). The
      * booking is locked pessimistically, exactly like the user-facing cancel.
+     *
+     * <p>Req 3.3: a cancelled event voids the VALID tickets of every confirmed booking it sweeps -
+     * the refund happens regardless of ticket state and USED tickets stay USED, because the holder
+     * did attend and the check-in record must not be rewritten. A user-facing cancel of such a
+     * booking is impossible in parallel: like here, it locks the same booking row first (N2).
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     EventSweepOutcome cancelForEventSweep(long bookingId) {
@@ -225,6 +269,9 @@ class BookingService {
                     + "no further refund is possible and manual correction is required", bookingId, refund.amount());
             return EventSweepOutcome.SKIPPED_ALREADY_REFUNDED;
         }
+        // Req 3.3: void the VALID tickets of the cancelled booking; USED ones are left untouched
+        // and the refund goes out regardless of ticket state.
+        voidValidTickets(bookingId);
         releaseReservation(booking);
         booking.setStatus(Booking.Status.CANCELLED);
         if (refund.outcome() == RefundOutcome.REFUNDED) {
