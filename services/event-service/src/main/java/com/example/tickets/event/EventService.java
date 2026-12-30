@@ -161,6 +161,13 @@ class EventService {
      * hold was ever issued for it; a draft that already has sold tickets or an open reservation
      * answers 409 through {@link EventHasTicketsException} telling the owner to cancel instead, so
      * an existing reservation is never orphaned. Only a draft with nothing at stake is deleted.
+     *
+     * <p>Deleting it takes the seating plan with it (issue #228): a draft owns the default plan it
+     * was created with (issue #175), and {@code Seat} and {@code Sector} carry plain {@code event_id}
+     * FK columns without any JPA cascade, so the seats are bulk-deleted first, then the sectors, and
+     * only then the event row - the order {@code fk_seats_sector}, {@code fk_seats_event} and
+     * {@code fk_sectors_event} demand. All three run in this one transaction, so a draft is either
+     * completely gone or, when any statement fails, untouched.
      */
     @Transactional
     void deleteDraft(AuthenticatedPrincipal principal, long id) {
@@ -172,8 +179,11 @@ class EventService {
                     + " tickets taken" + (hasHold ? " and an open seat hold" : "")
                     + "; cancel the event instead of deleting it");
         }
+        int seats = seatRepository.deleteAllByEventId(id);
+        int sectors = sectorRepository.deleteAllByEventId(id);
         eventRepository.delete(event);
-        log.info("Deleted empty draft event {} of organizer {}", id, principal.userId());
+        log.info("Deleted empty draft event {} of organizer {} together with its {} sector(s) and {} seat(s)",
+                id, principal.userId(), sectors, seats);
     }
 
     /**
@@ -219,6 +229,12 @@ class EventService {
      * call is kept unless the caller supplies a different one, and the booking sweep is only asked
      * again while the cancellation is still pending (req 5.5) - whether that retry is needed is what
      * the returned {@link CancellationStage} says.
+     *
+     * <p>Writing {@code CANCELLED} and freeing every still-HELD seat of the event happen in this one
+     * transaction (issue #226, req 1.3), so no active hold ever survives a cancellation: seats a
+     * customer held just as the event went off sale are released here, in the same commit that hides
+     * the event from the catalogue. Only HELD seats move - already-SOLD seats belong to completed
+     * bookings and are freed by the refund sweep through the per-hold release, never by cancelling.
      */
     @Transactional
     CancellationStage markCancelled(AuthenticatedPrincipal principal, long id, String reason) {
@@ -234,8 +250,10 @@ class EventService {
         event.setCancelReason(reason);
         event.setCancellationPending(true);
         Event cancelled = eventRepository.saveAndFlush(event);
-        log.info("Cancelled event {} of organizer {}; refunds stay pending until booking service "
-                + "reports a complete sweep", id, principal.userId());
+        int freedHolds = seatRepository.releaseHeldSeatsOfEvent(id);
+        log.info("Cancelled event {} of organizer {}; released {} still-held seats so no active hold "
+                        + "survives the cancellation - refunds stay pending until booking service reports a "
+                        + "complete sweep", id, principal.userId(), freedHolds);
         return new CancellationStage(cancelled, true);
     }
 
