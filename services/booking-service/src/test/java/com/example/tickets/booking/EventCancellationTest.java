@@ -70,6 +70,12 @@ class EventCancellationTest {
     @Autowired
     private PaymentRepository paymentRepository;
 
+    @Autowired
+    private TicketRepository ticketRepository;
+
+    @Autowired
+    private TicketCodeGenerator ticketCodeGenerator;
+
     @MockitoBean
     private EventServiceClient eventServiceClient;
 
@@ -84,6 +90,8 @@ class EventCancellationTest {
     private Booking expired;
     private Booking cancelled;
     private Booking unrelated;
+    private Ticket confirmedValidTicket;
+    private Ticket confirmedUsedTicket;
     private long successPaymentId;
     private long paymentCountBefore;
 
@@ -92,6 +100,7 @@ class EventCancellationTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
         Mockito.when(clock.instant()).thenReturn(FIXED_INSTANT);
         Mockito.when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        ticketRepository.deleteAll();
         paymentRepository.deleteAll();
         bookingRepository.deleteAll();
         seedMixedBookings();
@@ -108,6 +117,13 @@ class EventCancellationTest {
                 Booking.Status.CONFIRMED, new BigDecimal("45.00"), NOW, NOW.plusMinutes(15)));
         successPaymentId = paymentRepository.save(new Payment(null, confirmed.getId(),
                 new BigDecimal("45.00"), Payment.Status.SUCCESS, NOW, "1234")).getId();
+        // Req 3.3 seeding: the confirmed booking holds one VALID and one USED ticket so the sweep
+        // can be checked to void the first and leave the second untouched.
+        confirmedValidTicket = ticketRepository.save(new Ticket(null, ticketCodeGenerator.generate(),
+                confirmed.getId(), EVENT_ID, "A1", TicketStatus.VALID, NOW, null, null, "Ada Lovelace"));
+        confirmedUsedTicket = ticketRepository.save(new Ticket(null, ticketCodeGenerator.generate(),
+                confirmed.getId(), EVENT_ID, "A2", TicketStatus.USED, NOW, NOW.minusMinutes(5), 9L,
+                "Grace Hopper"));
         legacy = bookingRepository.save(new Booking(null, EVENT_ID, "Legacy User", LEGACY_TICKETS,
                 Booking.Status.CONFIRMED));
         expired = bookingRepository.save(new Booking(null, EVENT_ID, "Expired", EXPIRED_TICKETS,
@@ -150,6 +166,13 @@ class EventCancellationTest {
         assertThat(paymentRepository.count()).isEqualTo(paymentCountBefore);
         assertThat(paymentRepository.findByBookingId(pending.getId())).isEmpty();
         assertThat(paymentRepository.findByBookingId(legacy.getId())).isEmpty();
+
+        // Req 3.3: the sweep refunds despite the USED ticket, voids the VALID one, keeps the
+        // USED one USED (the check-in record must survive the event cancellation).
+        assertThat(ticketRepository.findById(confirmedValidTicket.getId()).orElseThrow().getStatus())
+                .isEqualTo(TicketStatus.VOID);
+        assertThat(ticketRepository.findById(confirmedUsedTicket.getId()).orElseThrow().getStatus())
+                .isEqualTo(TicketStatus.USED);
 
         // Tickets released once per cancelled booking with its own count, nothing for expired,
         // already cancelled or the booking of the other event.

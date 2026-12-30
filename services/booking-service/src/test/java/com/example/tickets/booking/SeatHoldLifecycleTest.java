@@ -58,6 +58,9 @@ class SeatHoldLifecycleTest {
     private PaymentRepository paymentRepository;
 
     @Mock
+    private TicketRepository ticketRepository;
+
+    @Mock
     private BookingService bookingService;
 
     @Mock
@@ -74,7 +77,7 @@ class SeatHoldLifecycleTest {
         SeatHoldCoordinator coordinator = new SeatHoldCoordinator(bookingSeatRepository, eventServiceClient);
         bookingController = new BookingController(bookingRepository, bookingSeatRepository,
                 eventServiceClient, bookingService, clock);
-        realBookingService = new BookingService(bookingRepository, paymentRepository, coordinator);
+        realBookingService = new BookingService(bookingRepository, paymentRepository, coordinator, ticketRepository);
         paymentService = new PaymentService(bookingService, paymentRepository, coordinator, clock);
     }
 

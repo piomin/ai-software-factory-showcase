@@ -11,6 +11,8 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
 
     List<Ticket> findByBookingId(long bookingId);
 
+    List<Ticket> findByBookingIdAndStatus(long bookingId, TicketStatus status);
+
     List<Ticket> findByEventId(long eventId);
 
     boolean existsByBookingId(long bookingId);

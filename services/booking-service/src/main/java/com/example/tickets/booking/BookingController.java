@@ -147,7 +147,8 @@ class BookingController {
     @ApiResponse(responseCode = "404", description = "No booking with this id is owned by the caller - "
             + "unknown id, owned by another customer or legacy without an owner; identical body in all cases",
             content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "409", description = "Booking already cancelled, expired or refunded",
+    @ApiResponse(responseCode = "409", description = "Booking already cancelled, expired or refunded, "
+            + "or one of its tickets has already been used - nothing is refunded in that case",
             content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
     @PostMapping("/{id}/cancel")
     ResponseEntity<BookingResponse> cancelBooking(
