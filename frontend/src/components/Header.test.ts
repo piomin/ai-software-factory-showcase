@@ -52,6 +52,8 @@ describe('Header', () => {
     expect(wrapper.find('button.logout').exists()).toBe(false)
     expect(wrapper.find('a.profile').exists()).toBe(false)
     expect(wrapper.find('a.my-events').exists()).toBe(false)
+    expect(wrapper.find('a.my-reservations').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('My reservations')
   })
 
   it('shows the display name and a logout button when signed in', () => {
@@ -73,6 +75,16 @@ describe('Header', () => {
     expect(wrapper.get('a.profile').text()).toBe('Profile')
   })
 
+  it('links to the reservations for a signed-in customer without a role', () => {
+    signInWithProfile()
+
+    const wrapper = mountHeader()
+
+    const link = wrapper.get('a.my-reservations')
+    expect(link.text()).toBe('My reservations')
+    expect(link.attributes('href')).toBe('/my-reservations')
+  })
+
   it('updates from Log in to the signed-in header after the session is restored', async () => {
     const visitor = mountHeader()
     expect(visitor.text()).toContain('Log in')
@@ -82,6 +94,7 @@ describe('Header', () => {
 
     expect(visitor.get('.display-name').text()).toBe('Ada Lovelace')
     expect(visitor.find('button.logout').exists()).toBe(true)
+    expect(visitor.get('a.my-reservations').attributes('href')).toBe('/my-reservations')
   })
 
   it('hides the organizer area link from a signed-in customer', () => {
@@ -90,6 +103,7 @@ describe('Header', () => {
     const wrapper = mountHeader()
 
     expect(wrapper.find('a.my-events').exists()).toBe(false)
+    expect(wrapper.get('a.my-reservations').attributes('href')).toBe('/my-reservations')
     expect(wrapper.get('a.profile').attributes('href')).toBe('/profile')
     expect(wrapper.find('button.logout').exists()).toBe(true)
   })
@@ -102,6 +116,7 @@ describe('Header', () => {
     const link = wrapper.get('a.my-events')
     expect(link.text()).toBe('My events')
     expect(link.attributes('href')).toBe('/my-events')
+    expect(wrapper.get('a.my-reservations').attributes('href')).toBe('/my-reservations')
   })
 
   it('clears the token and returns to / on logout', async () => {

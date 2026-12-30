@@ -1,15 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import BookingDetails from './BookingDetails.vue'
 import { router } from '../router'
 import { resetAuth } from '../composables/useAuth'
-import type { Booking } from '../api/bookings'
+import { formatPln } from '../utils/formatPrice'
+import type { Booking, PaymentResult } from '../api/bookings'
 import type { Event } from '../api/events'
 
 const TOKEN_KEY = 'auth.token'
 const BOOKING_PATH = '/api/bookings/42'
 const EVENT_PATH = '/api/events/7'
+const PAY_PATH = '/api/bookings/42/payments'
+const CANCEL_PATH = '/api/bookings/42/cancel'
 
 const booking: Booking = {
   id: 42,
@@ -22,6 +25,10 @@ const booking: Booking = {
   expiresAt: '2025-07-20T10:15:00',
 }
 
+const paidBooking: Booking = { ...booking, status: 'CONFIRMED' }
+const cancelledBooking: Booking = { ...booking, status: 'CANCELLED' }
+const expiredBooking: Booking = { ...booking, status: 'EXPIRED' }
+
 const event: Event = {
   id: 7,
   name: 'Jazz Evening',
@@ -33,6 +40,25 @@ const event: Event = {
   availableTickets: 200,
   price: 129.99,
 }
+
+const accepted: PaymentResult = {
+  paymentId: 9,
+  status: 'SUCCESS',
+  amount: 389.97,
+  cardLast4: '1111',
+  reason: null,
+}
+
+const declined: PaymentResult = {
+  paymentId: 10,
+  status: 'DECLINED',
+  amount: 389.97,
+  cardLast4: '0002',
+  reason: 'The card was declined by the issuing bank',
+}
+
+const GOOD_CARD = { cardNumber: '4242424242421111', holderName: 'Ada Lovelace', expiry: '12/30', cvv: '123' }
+const DECLINE_CARD = { cardNumber: '4242424242420002', holderName: 'Ada Lovelace', expiry: '12/30', cvv: '123' }
 
 interface Reply {
   status: number
@@ -52,14 +78,31 @@ function asResponse(status: number, body?: unknown): Response {
   } as Response
 }
 
-/** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. */
-function mockEndpoints(replies: Record<string, Reply>): void {
+/** Stubs `fetch` per `<METHOD> <path>`; a queue answers call by call and anything unexpected 404s. */
+function mockEndpoints(replies: Record<string, Reply | Reply[]>): void {
+  const queues = new Map<string, Reply[]>()
+  for (const [key, value] of Object.entries(replies)) {
+    queues.set(key, Array.isArray(value) ? [...value] : [value])
+  }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
-    const reply = replies[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
-    return asResponse(reply.status, reply.body)
+    const queue = queues.get(key)
+    const reply = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0]
+    return asResponse(reply?.status ?? 404, reply?.body)
   })
 }
+
+function fetchCalls(): unknown[][] {
+  return vi.mocked(globalThis.fetch).mock.calls
+}
+
+function postedBodies(path: string): string[] {
+  return fetchCalls()
+    .filter((call) => `${(call[1] as RequestInit).method} ${String(call[0])}` === `POST ${path}`)
+    .map((call) => String((call[1] as RequestInit).body))
+}
+
+const mounted: VueWrapper[] = []
 
 async function signInAtDetails(): Promise<void> {
   sessionStorage.clear()
@@ -68,8 +111,32 @@ async function signInAtDetails(): Promise<void> {
   await router.replace('/my-reservations/42')
 }
 
-function mountDetails() {
-  return mount(BookingDetails, { global: { plugins: [router] } })
+function mountDetails(): VueWrapper {
+  const wrapper = mount(BookingDetails, { global: { plugins: [router] } })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** Fills the card form and presses pay; returns after the answer was processed. */
+async function payWith(wrapper: VueWrapper, card: typeof GOOD_CARD): Promise<void> {
+  await wrapper.get('input[name="cardNumber"]').setValue(card.cardNumber)
+  await wrapper.get('input[name="holderName"]').setValue(card.holderName)
+  await wrapper.get('input[name="expiry"]').setValue(card.expiry)
+  await wrapper.get('input[name="cvv"]').setValue(card.cvv)
+  await wrapper.get('form.payment-form').trigger('submit')
+  await flushPromises()
+}
+
+async function submitEmptyForm(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get('form.payment-form').trigger('submit')
+  await flushPromises()
+}
+
+/** Freezes the clock at an instant of the given UTC time, in a zone offset from UTC. */
+function freezeAt(instant: string, zone: string): void {
+  vi.stubEnv('TZ', zone)
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(`${instant}Z`))
 }
 
 const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
@@ -77,13 +144,24 @@ const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
 describe('BookingDetails', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
     sessionStorage.clear()
     resetAuth()
     await router.replace('/')
   })
 
+  afterEach(() => {
+    for (const wrapper of mounted.splice(0)) {
+      wrapper.unmount()
+    }
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
   it('renders the single reservation returned by the API', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -97,7 +175,7 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.booking-tickets').text()).toBe('3')
     expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
     expect(normalize(wrapper.get('.booking-amount').text())).toBe('389,97 zł')
-    expect(wrapper.get('.booking-expires').text()).toBe('2025-07-20T10:15:00')
+    expect(wrapper.get('.booking-countdown').text()).toBe('05:00 left')
   })
 
   it('shows every booked seat as sector, row and number', async () => {
@@ -177,6 +255,8 @@ describe('BookingDetails', () => {
 
     expect(wrapper.get('.load-error').text()).toBe("We couldn't find that reservation")
     expect(wrapper.find('.reservation-details').exists()).toBe(false)
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
   })
 
   it('shows the same not-found message for a 401, so the id stays unmentioned', async () => {
@@ -226,4 +306,326 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.event-name').text()).toBe('Event #7')
     expect(wrapper.find('.load-error').exists()).toBe(false)
   })
+
+  it('counts the payment window down in UTC, not in the local zone', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:14:20', 'Pacific/Kiritimati')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    // The window closes at 10:15:00 UTC; the frozen instant is already 2025-07-21 locally there,
+    // so reading the timestamp in the local zone would claim "expired" instead of 40 seconds left.
+    expect(wrapper.get('.booking-countdown').text()).toBe('00:40 left')
+
+    await vi.advanceTimersByTimeAsync(40_000)
+
+    expect(wrapper.get('.booking-countdown').text()).toBe('Payment window expired')
+  })
+
+  it('falls back to the raw expiry when the payment window cannot be read', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: { ...booking, expiresAt: 'sometime tomorrow' } },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.get('.booking-expires').text()).toBe('sometime tomorrow')
+  })
+
+  it('pays with the card form and shows the reservation as CONFIRMED', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(postedBodies(PAY_PATH)).toEqual([JSON.stringify(GOOD_CARD)])
+    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.payment-confirmed').text()).toContain('card ending 1111')
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+  })
+
+  it('keeps the reservation on screen as CONFIRMED when the re-read after paying fails', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        {
+          status: 404,
+          body: { title: 'Not Found', detail: 'No reservation with id 42', status: 404 },
+        },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.get('.booking-id').text()).toBe('42')
+    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+  })
+
+  it('ignores a stale pending answer after an accepted payment instead of offering the form again', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: booking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(postedBodies(PAY_PATH)).toHaveLength(1)
+  })
+
+  it('posts once when pay is pressed while the answer is outstanding', async () => {
+    await signInAtDetails()
+    const gate: { release: ((response: Response) => void) | null } = { release: null }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+      if (key === `POST ${PAY_PATH}`) {
+        return new Promise<Response>((resolve) => {
+          gate.release = resolve
+        })
+      }
+      const body = key === `GET ${BOOKING_PATH}` ? booking : event
+      return Promise.resolve(asResponse(200, body))
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await wrapper.get('input[name="cardNumber"]').setValue(GOOD_CARD.cardNumber)
+    await wrapper.get('input[name="holderName"]').setValue(GOOD_CARD.holderName)
+    await wrapper.get('input[name="expiry"]').setValue(GOOD_CARD.expiry)
+    await wrapper.get('input[name="cvv"]').setValue(GOOD_CARD.cvv)
+    await wrapper.get('form.payment-form').trigger('submit')
+    await wrapper.get('form.payment-form').trigger('submit')
+
+    expect(postedBodies(PAY_PATH)).toHaveLength(1)
+    expect(wrapper.get('button.pay').attributes('disabled')).toBeDefined()
+
+    gate.release?.(asResponse(200, accepted))
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await flushPromises()
+    }
+
+    expect(postedBodies(PAY_PATH)).toHaveLength(1)
+    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+  })
+
+  it('shows the service problem text when the window closed in the meantime (409)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: {
+        status: 409,
+        body: { title: 'Conflict', detail: 'Reservation 42 is already paid or expired', status: 409 },
+      },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(wrapper.get('.payment-error').text()).toBe('Reservation 42 is already paid or expired')
+    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+  })
+
+  it('shows the decline reason, keeps the form and pays on the next attempt', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: [
+        { status: 200, body: declined },
+        { status: 200, body: accepted },
+      ],
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, DECLINE_CARD)
+
+    expect(wrapper.get('.payment-error').text()).toBe('The card was declined by the issuing bank')
+    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+    expect(wrapper.find('.payment-confirmed').exists()).toBe(false)
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(postedBodies(PAY_PATH)).toEqual([JSON.stringify(DECLINE_CARD), JSON.stringify(GOOD_CARD)])
+    expect(wrapper.find('.payment-error').exists()).toBe(false)
+    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+  })
+
+  it('refuses an empty card form without asking the service', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await submitEmptyForm(wrapper)
+
+    expect(wrapper.findAll('.field-error')).toHaveLength(4)
+    expect(postedBodies(PAY_PATH)).toHaveLength(0)
+  })
+
+  it('reports the availability message when the payment service is unreachable', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'payment gateway is down', status: 503 },
+      },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(wrapper.get('.payment-error').text()).toBe('Payments are temporarily unavailable')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+  })
+
+  it('asks for confirmation before cancelling and then shows CANCELLED', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: paidBooking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${CANCEL_PATH}`]: { status: 200, body: cancelledBooking },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    await wrapper.get('button.cancel-booking').trigger('click')
+
+    expect(wrapper.get('.cancel-booking-dialog').attributes('role')).toBe('dialog')
+    expect(wrapper.get('.cancel-summary').text()).toContain(formatPln(paidBooking.amount))
+    expect(postedBodies(CANCEL_PATH)).toHaveLength(0)
+
+    await wrapper.get('.cancel-booking-dialog button.confirm').trigger('click')
+    await flushPromises()
+
+    expect(postedBodies(CANCEL_PATH)).toHaveLength(1)
+    expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(false)
+    expect(wrapper.get('.booking-status').text()).toBe('CANCELLED')
+    expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
+  })
+
+  it('leaves the reservation untouched when the confirmation is dismissed', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${CANCEL_PATH}`]: { status: 200, body: cancelledBooking },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.find('button.cancel-booking').exists()).toBe(true)
+    await wrapper.get('button.cancel-booking').trigger('click')
+    await wrapper.get('.cancel-booking-dialog button.dismiss').trigger('click')
+    await flushPromises()
+
+    expect(postedBodies(CANCEL_PATH)).toHaveLength(0)
+    expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(false)
+    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+  })
+
+  it('cancels an unpaid reservation and drops the card form and the countdown with it', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:14:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${CANCEL_PATH}`]: { status: 200, body: cancelledBooking },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.booking-countdown').text()).toBe('01:00 left')
+
+    await wrapper.get('button.cancel-booking').trigger('click')
+    await wrapper.get('.cancel-booking-dialog button.confirm').trigger('click')
+    await vi.advanceTimersByTimeAsync(2_000)
+
+    expect(postedBodies(CANCEL_PATH)).toHaveLength(1)
+    expect(wrapper.get('.booking-status').text()).toBe('CANCELLED')
+    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
+  })
+
+  it.each([['CANCELLED', cancelledBooking], ['EXPIRED', expiredBooking]] as const)(
+    'offers neither a card form nor a cancel button for a %s reservation and keeps the raw expiry',
+    async (_status, stored) => {
+      await signInAtDetails()
+      mockEndpoints({
+        [`GET ${BOOKING_PATH}`]: { status: 200, body: stored },
+        [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      })
+
+      const wrapper = mountDetails()
+      await flushPromises()
+
+      expect(wrapper.find('form.payment-form').exists()).toBe(false)
+      expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
+      expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+      expect(wrapper.get('.booking-expires').text()).toBe('2025-07-20T10:15:00')
+    },
+  )
 })

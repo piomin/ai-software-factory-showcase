@@ -16,6 +16,7 @@ async function onLogout(): Promise<void> {
     <RouterLink to="/" class="brand">Ticket Booking</RouterLink>
     <nav class="account">
       <template v-if="isAuthenticated">
+        <RouterLink to="/my-reservations" class="my-reservations">My reservations</RouterLink>
         <RouterLink v-if="isOrganizer" to="/my-events" class="my-events">My events</RouterLink>
         <RouterLink to="/profile" class="profile">Profile</RouterLink>
         <span class="display-name">{{ profile?.displayName ?? 'Account' }}</span>
