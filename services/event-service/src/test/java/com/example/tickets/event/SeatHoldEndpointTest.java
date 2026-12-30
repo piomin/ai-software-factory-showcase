@@ -78,6 +78,15 @@ class SeatHoldEndpointTest {
     void restoreSeededSeatState() {
         jdbcTemplate.update("UPDATE seats SET status = 'FREE', hold_reference = NULL");
         jdbcTemplate.update("DELETE FROM seat_holds");
+        // a hold moves the event's sold / available counters (issue #227); put every event that has a
+        // seating plan back to a full pool (available = its seat count, nothing sold) so one test's
+        // counters can never leak into the next. Events without a plan keep their seeded pool.
+        jdbcTemplate.update("""
+                UPDATE events SET
+                    available_tickets = (SELECT COUNT(*) FROM seats s WHERE s.event_id = events.id),
+                    sold_tickets = 0
+                WHERE EXISTS (SELECT 1 FROM seats s WHERE s.event_id = events.id)
+                """);
         // the status rejection tests move the seeded event out of its on-sale state; put it back so
         // every later test starts from the PUBLISHED, not-yet-started fixture the 201 path expects.
         jdbcTemplate.update("UPDATE events SET status = 'PUBLISHED', "
@@ -463,6 +472,82 @@ class SeatHoldEndpointTest {
         assertThat(seatRepository.findByIdIn(seatIds(eventId, 1)).getFirst().getStatus()).isEqualTo(SeatStatus.HELD);
     }
 
+    @Test
+    void holdSeats_movesSoldAndAvailableCountersByTheSeatCount() throws Exception {
+        int[] before = counters(eventId);
+        List<Long> seatIds = seatIds(eventId, 3);
+
+        mockMvc.perform(hold(seatIds)).andExpect(status().isCreated());
+
+        assertThat(counters(eventId)).as("available down, sold up by the 3 held seats")
+                .containsExactly(before[0] - 3, before[1] + 3);
+        assertThat(counters(eventId)[0] + counters(eventId)[1])
+                .as("the capacity availableTickets + soldTickets never drifts").isEqualTo(before[0] + before[1]);
+    }
+
+    @Test
+    void releaseHold_afterHold_restoresTheCounters() throws Exception {
+        int[] before = counters(eventId);
+        List<Long> seatIds = seatIds(eventId, 3);
+        String holdId = holdSeats(seatIds);
+        assertThat(counters(eventId)).containsExactly(before[0] - 3, before[1] + 3);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(counters(eventId)).as("the held seats are given back to the pool")
+                .containsExactly(before[0], before[1]);
+    }
+
+    @Test
+    void releaseHold_afterSell_restoresTheCountersExactlyOnce() throws Exception {
+        int[] before = counters(eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        mockMvc.perform(post(holdPath(holdId, "sell"))).andExpect(status().isNoContent());
+
+        assertThat(counters(eventId)).as("selling does not count a seat a second time")
+                .containsExactly(before[0] - 2, before[1] + 2);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(counters(eventId)).as("the refund of a paid hold returns both tickets")
+                .containsExactly(before[0], before[1]);
+    }
+
+    @Test
+    void releaseHold_calledTwice_restoresTheCountersOnlyOnce() throws Exception {
+        int[] before = counters(eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        assertThat(counters(eventId)).containsExactly(before[0] - 2, before[1] + 2);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+        assertThat(counters(eventId)).containsExactly(before[0], before[1]);
+
+        mockMvc.perform(post(holdPath(holdId, "release"))).andExpect(status().isNoContent());
+
+        assertThat(counters(eventId)).as("a second release frees no seat and therefore restores nothing")
+                .containsExactly(before[0], before[1]);
+    }
+
+    @Test
+    void holdSeats_beyondTheTicketPool_isRefusedAndLeavesSeatsAndCountersUntouched() throws Exception {
+        int[] before = counters(eventId);
+        // fewer tickets in the pool than free seats: the conditional counter update must refuse the
+        // hold even though the seats themselves are free, so overselling stays impossible (N2).
+        jdbcTemplate.update("UPDATE events SET available_tickets = 1 WHERE id = ?", eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409));
+
+        assertThat(counters(eventId)).as("a refused hold moves neither the seats nor the counters")
+                .containsExactly(1, before[1]);
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
     private MockHttpServletRequestBuilder hold(List<Long> seatIds) {
         return post("/api/events/" + eventId + "/seat-hold")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -502,6 +587,14 @@ class SeatHoldEndpointTest {
 
     private long countSeats(long eventId, SeatStatus status) {
         return seatRepository.countByEventIdAndStatus(eventId, status);
+    }
+
+    /** The event's persisted ticket pool straight from the database: {@code [availableTickets, soldTickets]}. */
+    private int[] counters(long eventId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT available_tickets, sold_tickets FROM events WHERE id = ?",
+                (rs, rowNum) -> new int[]{rs.getInt(1), rs.getInt(2)},
+                eventId);
     }
 
     private long heldSeatsOutsideOtherHold() {
