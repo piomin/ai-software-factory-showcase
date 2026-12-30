@@ -123,12 +123,26 @@ class SeatHoldService {
      * Turns the HELD seats of a hold into SOLD, again only when every seat of the hold moves, so a
      * seat can never be sold twice and a half-sold hold never survives the transaction.
      *
+     * <p>Before any seat moves the event is re-read inside this transaction and has to be on sale -
+     * {@code PUBLISHED} and not yet started, judged on {@link Event#reportedStatus(Clock)} exactly like
+     * {@link #holdSeats}. A hold created in the same moment as the event was cancelled must not stay
+     * sellable, so a {@code CANCELLED} or finished event refuses the sale with a 409 rather than let a
+     * seat of an event no customer may book turn SOLD (issue #226, req 1.3).
      * <p>The ticket counters are deliberately not touched here: a seat already counted itself against
      * {@code soldTickets} / {@code availableTickets} when it was held (see {@link #holdSeats}), so a
      * payment only flips its status and must not count it a second time.
      */
     @Transactional
     void sellHold(long eventId, String holdId) {
+        Event event = eventRepository.findById(eventId)
+                .orElseThrow(() -> new EventNotFoundException(eventId));
+        EventStatus sellableStatus = event.reportedStatus(clock);
+        if (sellableStatus != EventStatus.PUBLISHED) {
+            log.info("Selling hold {} of event {} rejected: reported status {} is not on sale",
+                    holdId, eventId, sellableStatus);
+            throw new SeatHoldNotSellableException("Seat hold " + holdId
+                    + " cannot be sold: event " + eventId + " reports " + sellableStatus + ", only a PUBLISHED event can be sold");
+        }
         requireHold(eventId, holdId);
         long seatsOfHold = seatRepository.countByEventIdAndHoldReference(eventId, holdId);
         int sold = seatRepository.sellHeldSeatsOfHold(eventId, holdId);

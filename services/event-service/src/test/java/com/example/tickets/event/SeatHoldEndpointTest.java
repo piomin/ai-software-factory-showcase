@@ -191,6 +191,42 @@ class SeatHoldEndpointTest {
     }
 
     @Test
+    void sellHold_ofCancelledEvent_returns409AndSellsNothing() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        jdbcTemplate.update("UPDATE events SET status = 'CANCELLED' WHERE id = ?", eventId);
+
+        mockMvc.perform(post(holdPath(holdId, "sell")))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Sellable"));
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat ->
+                assertThat(seat.getStatus())
+                        .as("a hold of a cancelled event is never sold - no seat turns SOLD").isEqualTo(SeatStatus.HELD));
+    }
+
+    @Test
+    void sellHold_ofAlreadyStartedEvent_returns409AndSellsNothing() throws Exception {
+        List<Long> seatIds = seatIds(eventId, 2);
+        String holdId = holdSeats(seatIds);
+        // stored as PUBLISHED but its start has passed since the hold, so the event reports FINISHED
+        jdbcTemplate.update("UPDATE events SET starts_at = ? WHERE id = ?",
+                Timestamp.valueOf(LocalDateTime.of(2000, 1, 1, 0, 0)), eventId);
+
+        mockMvc.perform(post(holdPath(holdId, "sell")))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Seat Hold Not Sellable"));
+
+        assertThat(seatRepository.findByIdIn(seatIds)).hasSize(2).allSatisfy(seat ->
+                assertThat(seat.getStatus()).isEqualTo(SeatStatus.HELD));
+        assertThat(countSeats(eventId, SeatStatus.SOLD)).isZero();
+    }
+
+    @Test
     void releaseHold_afterSell_freesSoldSeatsAndMakesThemResellable() throws Exception {
         List<Long> seatIds = seatIds(eventId, 2);
         String holdId = holdSeats(seatIds);

@@ -229,6 +229,12 @@ class EventService {
      * call is kept unless the caller supplies a different one, and the booking sweep is only asked
      * again while the cancellation is still pending (req 5.5) - whether that retry is needed is what
      * the returned {@link CancellationStage} says.
+     *
+     * <p>Writing {@code CANCELLED} and freeing every still-HELD seat of the event happen in this one
+     * transaction (issue #226, req 1.3), so no active hold ever survives a cancellation: seats a
+     * customer held just as the event went off sale are released here, in the same commit that hides
+     * the event from the catalogue. Only HELD seats move - already-SOLD seats belong to completed
+     * bookings and are freed by the refund sweep through the per-hold release, never by cancelling.
      */
     @Transactional
     CancellationStage markCancelled(AuthenticatedPrincipal principal, long id, String reason) {
@@ -244,8 +250,10 @@ class EventService {
         event.setCancelReason(reason);
         event.setCancellationPending(true);
         Event cancelled = eventRepository.saveAndFlush(event);
-        log.info("Cancelled event {} of organizer {}; refunds stay pending until booking service "
-                + "reports a complete sweep", id, principal.userId());
+        int freedHolds = seatRepository.releaseHeldSeatsOfEvent(id);
+        log.info("Cancelled event {} of organizer {}; released {} still-held seats so no active hold "
+                        + "survives the cancellation - refunds stay pending until booking service reports a "
+                        + "complete sweep", id, principal.userId(), freedHolds);
         return new CancellationStage(cancelled, true);
     }
 
