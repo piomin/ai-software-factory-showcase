@@ -14,7 +14,8 @@ import java.util.Date;
 
 /**
  * Issues and verifies the signed (HMAC-SHA) login JWT (issue #113): {@code sub} is the customer id,
- * with {@code email} and {@code displayName} claims and {@code iat}/{@code exp} bounds. Tokens are
+ * with {@code email}, {@code displayName} and {@code role} claims (role per issue #218, read by the
+ * gateway and forwarded as {@code X-User-Role}) and {@code iat}/{@code exp} bounds. Tokens are
  * stateless, so logout is client-side token disposal and verification is signature + exp only
  * (assumption 2). The signing key is derived once at startup, so a missing or too-short secret
  * fails fast instead of failing on the first login.
@@ -37,12 +38,17 @@ class JwtService {
         log.info("JWT signing configured: algorithm={}, ttl={}", key.getAlgorithm(), ttl);
     }
 
-    String issue(Customer customer) {
+    /**
+     * Issues the login token. The {@code role} claim is resolved by the caller at login from the
+     * configured organizer list (issue #218) and stays fixed inside the token until it expires.
+     */
+    String issue(Customer customer, String role) {
         Instant issuedAt = Instant.now();
         return Jwts.builder()
                 .subject(String.valueOf(customer.getId()))
                 .claim("email", customer.getEmail())
                 .claim("displayName", customer.getDisplayName())
+                .claim("role", role)
                 .issuedAt(Date.from(issuedAt))
                 .expiration(Date.from(issuedAt.plus(ttl)))
                 .signWith(key)

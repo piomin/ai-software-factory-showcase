@@ -45,7 +45,8 @@ class JwtSecretStartupTest {
                     assertThat(context).hasSingleBean(JwtService.class);
                     JwtService jwtService = context.getBean(JwtService.class);
                     String token = jwtService.issue(
-                            new Customer(7L, "ada@example.com", "Ada", "irrelevant", 0, null));
+                            new Customer(7L, "ada@example.com", "Ada", "irrelevant", 0, null),
+                            AuthProperties.ROLE_CUSTOMER);
                     assertThat(jwtService.verify(token).getSubject()).isEqualTo("7");
                     assertThat(jwtService.expiresInSeconds()).isEqualTo(3600);
                 });
