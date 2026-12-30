@@ -248,6 +248,40 @@ class OpenApiContractTest {
                 .contains("DRAFT");
     }
 
+    /**
+     * Issue #238: the quantity path and the seat path sell out of one and the same pool, so the contract
+     * has to say that on both of them - and that a release can only credit a ticket once.
+     */
+    @Test
+    void apiDocs_documentsTheTicketPoolSharedByBothReservationPaths() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        String reservation = JsonPath.read(body, "$.paths['/api/events/{id}/reservations'].post.description");
+        assertThat(reservation)
+                .as("POST /api/events/{id}/reservations documents the pool shared with the seat holds")
+                .contains("seat holds share one pool")
+                .contains("HELD");
+        assertThat(JsonPath.<String>read(body,
+                "$.paths['/api/events/{id}/reservations'].post.responses['409'].description"))
+                .as("the sold-out answer documents that an exhausted pool changes nothing")
+                .contains("nothing was reserved")
+                .contains("no seat was held");
+
+        String release = JsonPath.read(body, "$.paths['/api/events/{id}/ticket-release'].post.description");
+        assertThat(release)
+                .as("POST /api/events/{id}/ticket-release documents the one-credit rule")
+                .contains("frees")
+                .contains("counted twice");
+
+        String hold = JsonPath.read(body, "$.paths['/api/events/{eventId}/seat-hold'].post.description");
+        assertThat(hold)
+                .as("POST /api/events/{eventId}/seat-hold documents the pool shared with the quantity path")
+                .contains("same pool")
+                .contains("refuses the other");
+    }
+
     @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
