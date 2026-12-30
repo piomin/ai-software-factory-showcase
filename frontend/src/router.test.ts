@@ -110,6 +110,22 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.name).toBe('my-events')
   })
 
+  it('sends an unauthenticated visitor away from the check-in screen', async () => {
+    await router.push('/my-events/4/check-in')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/my-events/4/check-in')
+  })
+
+  it('allows a signed-in user through to the check-in screen with the event id', async () => {
+    signIn()
+
+    await router.push('/my-events/4/check-in')
+
+    expect(router.currentRoute.value.name).toBe('event-check-in')
+    expect(router.currentRoute.value.params.eventId).toBe('4')
+  })
+
   it('returns a signed-in user on /login to the redirect target after login', async () => {
     signIn()
 

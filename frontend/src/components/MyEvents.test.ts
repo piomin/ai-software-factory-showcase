@@ -197,6 +197,21 @@ describe('MyEvents', () => {
     expect(draftRow?.get('button.publish').attributes('disabled')).toBeUndefined()
   })
 
+  it('links a published event to its check-in screen and every other state to none', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published, cancelled, finished] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.event-row')
+    expect(rows[1]?.get('.check-in').attributes('href')).toBe('/my-events/4/check-in')
+    expect(rows[1]?.get('.check-in').text()).toBe('Check-in')
+    expect(rows[0]?.find('.check-in').exists()).toBe(false)
+    expect(rows[2]?.find('.check-in').exists()).toBe(false)
+    expect(rows[3]?.find('.check-in').exists()).toBe(false)
+  })
+
   it('enables edit and cancel and emits them with the event once a parent listens', async () => {
     signInAsOrganizer()
     mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published] } })
