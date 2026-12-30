@@ -29,7 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * The default seating plan written when an organizer creates an event (issue #175, req 1.1/1.3) on the
  * real H2 / Flyway schema: every fresh event owns exactly one sector priced like the event and exactly
  * {@code capacity} free seats laid out in rows of ten with the row labels of the
- * {@code V6__generate_default_plans.sql} migration, so its seat map renders seats right away and its
+ * {@code V6__generate_default_plans.sql} migration, so its seat map renders seats as soon as the event is published
+ * (the public map answers 404 while the event is still a draft, issue #215) and its
  * availability is counted from those seat rows instead of the legacy {@code availableTickets} counter.
  * A creation rejected by validation leaves neither an event nor a sector nor a seat behind, because the
  * plan is written in the very transaction that inserts the event row. Every test runs in a rolled-back
@@ -93,6 +94,7 @@ class DefaultSeatingPlanOnCreateTest {
                 tuple("B", 1), tuple("B", 2));
         assertThat(seatRepository.countByEventIdAndStatus(eventId, SeatStatus.FREE)).isEqualTo(12);
 
+        publish(eventId);
         mockMvc.perform(get("/api/events/" + eventId + "/seats"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.eventId").value(eventId))
@@ -135,6 +137,7 @@ class DefaultSeatingPlanOnCreateTest {
         assertThat(availabilityService.availableTickets(eventRepository.findById(eventId).orElseThrow()))
                 .isEqualTo(1);
 
+        publish(eventId);
         mockMvc.perform(get("/api/events/" + eventId + "/seats"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.seats.length()").value(1))
@@ -165,6 +168,15 @@ class DefaultSeatingPlanOnCreateTest {
         assertThat(eventRepository.count()).isEqualTo(eventsBefore);
         assertThat(sectorRepository.count()).isEqualTo(sectorsBefore);
         assertThat(seatRepository.count()).isEqualTo(seatsBefore);
+    }
+
+    /** Publishes the organizer's own draft so its seat map becomes part of the public API (issue #215). */
+    private void publish(long eventId) throws Exception {
+        mockMvc.perform(post("/api/events/" + eventId + "/publish")
+                        .header(USER_ID_HEADER, ORGANIZER_ID)
+                        .header(USER_ROLE_HEADER, ORGANIZER))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
     }
 
     /** The event's seats ordered by id, which is the order the default plan writes them in. */

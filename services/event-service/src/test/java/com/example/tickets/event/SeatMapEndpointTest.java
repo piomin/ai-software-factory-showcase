@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -39,7 +40,7 @@ class SeatMapEndpointTest {
 
     @Test
     void getSeatMap_returnsAllSectorsRowsAndSeatsWithStatuses() throws Exception {
-        when(eventRepository.findById(1L)).thenReturn(Optional.of(
+        when(eventRepository.findPublicById(1L)).thenReturn(Optional.of(
                 new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 3, new BigDecimal("50.00"))
         ));
         Sector standard = new Sector(1L, 1L, "Standard", new BigDecimal("50.00"));
@@ -78,7 +79,7 @@ class SeatMapEndpointTest {
 
     @Test
     void getSeatMap_doesNotExposeHoldReference() throws Exception {
-        when(eventRepository.findById(1L)).thenReturn(Optional.of(
+        when(eventRepository.findPublicById(1L)).thenReturn(Optional.of(
                 new Event(1L, "Rock Fest 2025", "Main Stadium", LocalDate.of(2025, 6, 15), 1, new BigDecimal("50.00"))
         ));
         Sector standard = new Sector(1L, 1L, "Standard", new BigDecimal("50.00"));
@@ -99,7 +100,7 @@ class SeatMapEndpointTest {
 
     @Test
     void getSeatMap_unknownEvent_returns404ProblemDetail() throws Exception {
-        when(eventRepository.findById(999L)).thenReturn(Optional.empty());
+        when(eventRepository.findPublicById(999L)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/api/events/999/seats"))
                 .andExpect(status().isNotFound())
@@ -107,5 +108,23 @@ class SeatMapEndpointTest {
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.title").value("Event Not Found"))
                 .andExpect(jsonPath("$.detail").value("Event not found for id: 999"));
+    }
+
+    /**
+     * A DRAFT row exists in the table but is filtered out by {@code findPublicById}, so the seat map
+     * is answered exactly like the 404 of an unknown id and never reads sectors or seats (issue #215).
+     */
+    @Test
+    void getSeatMap_draftEvent_returnsThe404OfAnUnknownId() throws Exception {
+        when(eventRepository.findPublicById(7L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/events/7/seats"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.title").value("Event Not Found"))
+                .andExpect(jsonPath("$.detail").value("Event not found for id: 7"));
+
+        verifyNoInteractions(sectorRepository, seatRepository);
     }
 }

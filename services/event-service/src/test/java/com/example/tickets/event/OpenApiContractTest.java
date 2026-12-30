@@ -223,6 +223,27 @@ class OpenApiContractTest {
                 .contains("requested values");
     }
 
+    /**
+     * Issue #215: the seat map is a public endpoint and the contract has to say so - a DRAFT or
+     * CANCELLED event is documented as the 404 of a missing one instead of a leak of its plan.
+     */
+    @Test
+    void apiDocs_documentsTheSeatMapAsPublicVisibilityOnly() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        String description = JsonPath.read(body, "$.paths['/api/events/{id}/seats'].get.description");
+        assertThat(description)
+                .as("GET /api/events/{id}/seats documents its visibility rule")
+                .contains("DRAFT")
+                .contains("CANCELLED");
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/events/{id}/seats'].get.responses['404']"))
+                .isNotNull();
+        assertThat(JsonPath.<String>read(body, "$.paths['/api/events/{id}/seats'].get.responses['404'].description"))
+                .contains("DRAFT");
+    }
+
     @Test
     void apiDocs_doesNotListUnknownPaths() throws Exception {
         String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
