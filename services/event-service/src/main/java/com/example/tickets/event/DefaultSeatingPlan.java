@@ -30,8 +30,19 @@ final class DefaultSeatingPlan {
      * 1..10 within their row and spread over the rows of the plan.
      */
     static List<Seat> newSeats(Long eventId, Sector sector, int capacity) {
-        List<Seat> seats = new ArrayList<>(capacity);
-        for (int index = 0; index < capacity; index++) {
+        return newSeats(eventId, sector, 0, capacity);
+    }
+
+    /**
+     * {@code count} seats continuing an existing plan: the layout position of the first new seat is
+     * {@code fromIndex}, the number of seats the plan already has, so a seat appended when an organizer
+     * raises the capacity lands on the free place of the layout after the last existing seat (issue
+     * #247). Numbering continues the very sequence a fresh plan uses, which keeps {@code
+     * uk_seats_event_sector_row_number} satisfied for every appended seat.
+     */
+    static List<Seat> newSeats(Long eventId, Sector sector, int fromIndex, int count) {
+        List<Seat> seats = new ArrayList<>(count);
+        for (int index = fromIndex; index < fromIndex + count; index++) {
             seats.add(new Seat(eventId, sector, rowLabel(index / SEATS_PER_ROW), index % SEATS_PER_ROW + 1));
         }
         return seats;
