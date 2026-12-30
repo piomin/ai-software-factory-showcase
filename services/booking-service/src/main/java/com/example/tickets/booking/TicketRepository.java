@@ -29,5 +29,11 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
 
     List<Ticket> findByEventId(long eventId);
 
+    /** Organizer ticket list (#251): a stable id order so paging-free consumers see a consistent list. */
+    List<Ticket> findByEventIdOrderByIdAsc(long eventId);
+
+    /** Per-status counters of one event (#251, req 5.6); VOID is asked for by no caller - it is excluded. */
+    long countByEventIdAndStatus(long eventId, TicketStatus status);
+
     boolean existsByBookingId(long bookingId);
 }
