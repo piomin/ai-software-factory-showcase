@@ -18,6 +18,8 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -76,6 +78,11 @@ class SeatHoldEndpointTest {
     void restoreSeededSeatState() {
         jdbcTemplate.update("UPDATE seats SET status = 'FREE', hold_reference = NULL");
         jdbcTemplate.update("DELETE FROM seat_holds");
+        // the status rejection tests move the seeded event out of its on-sale state; put it back so
+        // every later test starts from the PUBLISHED, not-yet-started fixture the 201 path expects.
+        jdbcTemplate.update("UPDATE events SET status = 'PUBLISHED', "
+                + "starts_at = DATEADD(HOUR, 19, CAST(DATEADD(DAY, 120, CURRENT_DATE) AS TIMESTAMP)) "
+                + "WHERE id = ?", eventId);
     }
 
     @Test
@@ -278,6 +285,53 @@ class SeatHoldEndpointTest {
                 .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.title").value("Event Not Found"))
                 .andExpect(jsonPath("$.detail").value("Event not found for id: 999999"));
+    }
+
+    @Test
+    void holdSeats_draftEvent_returns4xxProblemDetailAndHoldsNothing() throws Exception {
+        jdbcTemplate.update("UPDATE events SET status = 'DRAFT' WHERE id = ?", eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.title").value("Event Not Reservable"))
+                .andExpect(jsonPath("$.detail").value(containsString("not reservable")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_cancelledEvent_returns4xxProblemDetailAndHoldsNothing() throws Exception {
+        jdbcTemplate.update("UPDATE events SET status = 'CANCELLED' WHERE id = ?", eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.title").value("Event Not Reservable"))
+                .andExpect(jsonPath("$.detail").value(containsString("not reservable")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
+    }
+
+    @Test
+    void holdSeats_startedEvent_returns4xxProblemDetailAndHoldsNothing() throws Exception {
+        // stored as PUBLISHED but its start already passed, so the event reports FINISHED
+        jdbcTemplate.update("UPDATE events SET starts_at = ? WHERE id = ?",
+                Timestamp.valueOf(LocalDateTime.of(2000, 1, 1, 0, 0)), eventId);
+        List<Long> seatIds = seatIds(eventId, 2);
+
+        mockMvc.perform(hold(seatIds))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.status").value(415))
+                .andExpect(jsonPath("$.title").value("Event Not Reservable"))
+                .andExpect(jsonPath("$.detail").value(containsString("not reservable")));
+
+        assertThat(countSeats(eventId, SeatStatus.HELD)).isZero();
     }
 
     @Test
