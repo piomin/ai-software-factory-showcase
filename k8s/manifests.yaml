@@ -30,6 +30,8 @@ spec:
               value: "8080"
             - name: BP_JVM_VERSION
               value: "25"
+            - name: BOOKING_SERVICE_URL
+              value: "http://booking-service:8080"
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
@@ -92,6 +94,8 @@ spec:
               value: "8080"
             - name: BP_JVM_VERSION
               value: "25"
+            - name: EVENT_SERVICE_URL
+              value: "http://event-service:8080"
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
