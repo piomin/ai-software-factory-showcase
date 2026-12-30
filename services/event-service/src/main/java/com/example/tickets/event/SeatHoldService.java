@@ -48,6 +48,14 @@ class SeatHoldService {
      * EventController#reserveTickets} - can be held; a {@code DRAFT}, {@code CANCELLED} or already
      * started event is refused before any seat moves, so no seat is ever held for an event no
      * customer may book (issue #216, req 1.2).
+     *
+     * <p>A seat that is held counts as taken from the moment it is held, exactly like a ticket-count
+     * reservation (issue #227): once every seat of the request moved, the very same transaction moves
+     * the event's {@code availableTickets} down and {@code soldTickets} up by the seat count through
+     * the conditional {@link EventRepository#decreaseAvailableTickets} update, so the counters a
+     * price freeze, a capacity floor and a refund all key off stay correct. That update is guarded by
+     * {@code availableTickets >= :seats}, so it can never oversell the pool: when it matches no row
+     * the whole hold - seats included - rolls back.
      */
     @Transactional
     SeatHoldResponse holdSeats(long eventId, List<Long> seatIds) {
@@ -69,6 +77,11 @@ class SeatHoldService {
                     eventId, seatIds.size(), held);
             throw new SeatsUnavailableException(unavailable);
         }
+        if (eventRepository.decreaseAvailableTickets(eventId, seatIds.size()) == 0) {
+            log.info("Seat hold for event {} rejected: only {} tickets left in the pool for {} seats, rolling back",
+                    eventId, event.getAvailableTickets(), seatIds.size());
+            throw new NotEnoughTicketsException(seatIds.size(), event.getAvailableTickets());
+        }
 
         seatHoldRepository.save(new SeatHold(holdId, eventId, LocalDateTime.now(clock)));
         List<SeatHoldSeatResponse> seats = seatRepository.findHeldSeatsOfHold(eventId, seatIds, holdId);
@@ -86,17 +99,33 @@ class SeatHoldService {
      * hold reference stays on a sold seat, so cancelling a paid booking releases it back to FREE. A
      * hold that is already released simply changes no rows, so a repeated call answers the same way;
      * only a hold this service never issued is an error.
+     *
+     * <p>The ticket counters are given back for exactly the seats this call freed: {@link
+     * EventRepository#increaseAvailableTickets} puts {@code availableTickets} up and {@code
+     * soldTickets} down by the number of seats that actually moved out of HELD / SOLD, undoing the
+     * atomic move {@link #holdSeats} made. Because a release clears the hold reference, a second
+     * release matches zero seats, frees nothing and therefore restores the counters nothing - the
+     * reversal happens exactly once (issue #227, N3), covering both an unpaid hold and a hold that
+     * was sold before the refund.
      */
     @Transactional
     void releaseHold(long eventId, String holdId) {
         requireHold(eventId, holdId);
         int released = seatRepository.releaseSeatsOfHold(eventId, holdId);
-        log.info("Released hold {} of event {}: {} seats freed", holdId, eventId, released);
+        if (released > 0) {
+            eventRepository.increaseAvailableTickets(eventId, released);
+        }
+        log.info("Released hold {} of event {}: {} seats freed, {} tickets returned to the pool",
+                holdId, eventId, released, released);
     }
 
     /**
      * Turns the HELD seats of a hold into SOLD, again only when every seat of the hold moves, so a
      * seat can never be sold twice and a half-sold hold never survives the transaction.
+     *
+     * <p>The ticket counters are deliberately not touched here: a seat already counted itself against
+     * {@code soldTickets} / {@code availableTickets} when it was held (see {@link #holdSeats}), so a
+     * payment only flips its status and must not count it a second time.
      */
     @Transactional
     void sellHold(long eventId, String holdId) {
