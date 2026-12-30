@@ -43,12 +43,21 @@ class SeatHoldService {
     /**
      * Holds the requested seats atomically: one bulk update turns FREE seats into HELD and the
      * affected row count has to match the request exactly, otherwise the transaction is rolled back
-     * and the seats that made it fail are reported.
+     * and the seats that made it fail are reported. Only an event that is on sale - {@code PUBLISHED}
+     * and not yet started, judged on {@link Event#reportedStatus(Clock)} like {@link
+     * EventController#reserveTickets} - can be held; a {@code DRAFT}, {@code CANCELLED} or already
+     * started event is refused before any seat moves, so no seat is ever held for an event no
+     * customer may book (issue #216, req 1.2).
      */
     @Transactional
     SeatHoldResponse holdSeats(long eventId, List<Long> seatIds) {
-        eventRepository.findById(eventId)
+        Event event = eventRepository.findById(eventId)
                 .orElseThrow(() -> new EventNotFoundException(eventId));
+        if (event.reportedStatus(clock) != EventStatus.PUBLISHED) {
+            log.info("Seat hold for event {} rejected: reported status {} is not on sale",
+                    eventId, event.reportedStatus(clock));
+            throw new EventNotReservableException(eventId);
+        }
         rejectDuplicatedSeatIds(seatIds);
         rejectSeatsOfOtherEvents(eventId, seatIds);
 
