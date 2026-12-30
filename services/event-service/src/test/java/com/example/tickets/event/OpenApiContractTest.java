@@ -59,6 +59,10 @@ class OpenApiContractTest {
         assertThat(body).contains("\"enum\":[\"DRAFT\",\"PUBLISHED\",\"CANCELLED\",\"FINISHED\"]");
         assertThat(body).contains("\"415\"");
         assertThat(body).contains("Event is not reservable");
+        assertThat((Object) JsonPath.read(body, "$.components.schemas['EventResponse'].properties.startsAt"))
+                .as("EventResponse documents startsAt (#237, assumption 6)").isNotNull();
+        assertThat((Object) JsonPath.read(body, "$.components.schemas['EventResponse'].properties.city"))
+                .isNotNull();
     }
 
     @Test
