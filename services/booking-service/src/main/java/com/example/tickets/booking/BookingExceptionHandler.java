@@ -76,7 +76,7 @@ class BookingExceptionHandler {
     }
 
     /**
-     * Cancelling a confirmed booking whose ticket was already scanned (req 3.2, issue #231): the
+     * Cancelling a CONFIRMED booking whose ticket was already scanned (req 3.2, issue #231): the
      * holder used the ticket, so the money stays where it is and the caller must sort the refund out
      * with support instead.
      */
@@ -84,6 +84,89 @@ class BookingExceptionHandler {
     ProblemDetail handleTicketUsed(TicketUsedException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
         problemDetail.setTitle("Ticket Already Used");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * The caller reached booking-service without a usable gateway-forwarded identity (#248, req 2.1).
+     */
+    @ExceptionHandler(UnauthorizedException.class)
+    ProblemDetail handleUnauthorizedException(UnauthorizedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.UNAUTHORIZED.value());
+        problemDetail.setTitle("Unauthorized");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Authenticated caller without the required role (#248, req 2.2) - the answer says nothing about
+     * any ticket.
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    ProblemDetail handleForbiddenException(ForbiddenException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.FORBIDDEN.value());
+        problemDetail.setTitle("Forbidden");
+        problemDetail.setDetail(ex.getMessage());
+        problemDetail.setProperty("requiredRole", ex.getRequiredRole());
+        return problemDetail;
+    }
+
+    /**
+     * Check-in (#248, req 5.5): one fixed detail for an unknown code, a code of another event and a
+     * booking row that vanished - the submitted code is never echoed back (N5).
+     */
+    @ExceptionHandler(TicketNotFoundException.class)
+    ProblemDetail handleTicketNotFound(TicketNotFoundException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.NOT_FOUND.value());
+        problemDetail.setTitle("Ticket Not Found");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Second scan of the same ticket (#248, req 5.4): the detail and the {@code checkedInAt} property
+     * both name the <em>first</em> check-in time (UTC) so the door can place the holder.
+     */
+    @ExceptionHandler(TicketAlreadyCheckedInException.class)
+    ProblemDetail handleTicketAlreadyCheckedIn(TicketAlreadyCheckedInException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Ticket Already Checked In");
+        problemDetail.setDetail(ex.getMessage());
+        problemDetail.setProperty("checkedInAt", ex.getCheckedInAt());
+        return problemDetail;
+    }
+
+    /**
+     * Voided ticket (#248, req 5.4): its own message, different from the already-checked-in answer.
+     */
+    @ExceptionHandler(TicketVoidedException.class)
+    ProblemDetail handleTicketVoided(TicketVoidedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Ticket Voided");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Scan outside the configurable window (#248, req 5.2, assumption 4).
+     */
+    @ExceptionHandler(CheckInWindowException.class)
+    ProblemDetail handleCheckInWindow(CheckInWindowException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Check-in Window");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    /**
+     * Check-in addressed at a draft or cancelled event (#248, req 5.1): refused without any ticket
+     * information.
+     */
+    @ExceptionHandler(EventNotPublishedException.class)
+    ProblemDetail handleEventNotPublished(EventNotPublishedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Event Not Published");
         problemDetail.setDetail(ex.getMessage());
         return problemDetail;
     }
