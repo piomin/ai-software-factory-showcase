@@ -25,7 +25,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "spring.jpa.hibernate.ddl-auto=none")
 class EventResponseEndpointTest {
 
-    private static final LocalDateTime STARTS_IN_FUTURE = LocalDateTime.now().plusDays(60);
+    // whole seconds, so the ISO text the test compares with is exactly the text the serializer writes:
+    // a wall-clock nanosecond value with a trailing zero is trimmed by Jackson but not by
+    // LocalDateTime.toString(), which made this assertion fail every few dozen runs
+    private static final LocalDateTime STARTS_IN_FUTURE = LocalDateTime.now().plusDays(60).withNano(0);
 
     @Autowired
     private WebApplicationContext webApplicationContext;
@@ -58,6 +61,7 @@ class EventResponseEndpointTest {
                 .andExpect(jsonPath("$[0].description").value("Open-air rock festival on the main stadium grounds."))
                 .andExpect(jsonPath("$[0].status").value("PUBLISHED"))
                 .andExpect(jsonPath("$[0].date").value(STARTS_IN_FUTURE.toLocalDate().toString()))
+                .andExpect(jsonPath("$[0].startsAt").value(STARTS_IN_FUTURE.toString()))
                 .andExpect(jsonPath("$[0].availableTickets").value(5000))
                 .andExpect(jsonPath("$[0].price").exists())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -104,6 +108,7 @@ class EventResponseEndpointTest {
                 .andExpect(jsonPath("$.description").value("Open-air rock festival on the main stadium grounds."))
                 .andExpect(jsonPath("$.status").value("PUBLISHED"))
                 .andExpect(jsonPath("$.date").value(STARTS_IN_FUTURE.toLocalDate().toString()))
+                .andExpect(jsonPath("$.startsAt").value(STARTS_IN_FUTURE.toString()))
                 .andExpect(jsonPath("$.availableTickets").value(200))
                 .andExpect(jsonPath("$.price").exists());
     }

@@ -82,5 +82,4 @@ class EventController {
                 .toList();
         return new SeatMapResponse(id, sectorResponses, seatResponses);
     }
-
 }

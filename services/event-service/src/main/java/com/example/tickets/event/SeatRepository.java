@@ -1,6 +1,5 @@
 package com.example.tickets.event;
 
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -16,6 +15,8 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     List<Seat> findByEventId(Long eventId);
 
     List<Seat> findByIdIn(Collection<Long> ids);
+
+    long countByEventId(Long eventId);
 
     long countByEventIdAndStatus(Long eventId, SeatStatus status);
 
@@ -43,19 +44,7 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     Optional<SeatAvailability> countAvailabilityByEventId(@Param("eventId") Long eventId,
                                                           @Param("freeStatus") SeatStatus freeStatus);
 
-    @Query("""
-            SELECT s.id FROM Seat s
-            WHERE s.eventId = :eventId AND s.status = :status AND s.holdReference IS NULL
-            ORDER BY s.id
-            """)
-    List<Long> findIdsByEventIdAndStatusWithoutHold(@Param("eventId") Long eventId,
-                                                    @Param("status") SeatStatus status,
-                                                    Pageable pageable);
-
-    @Modifying
-    @Transactional
-    @Query("UPDATE Seat s SET s.status = :status WHERE s.id IN :ids")
-    int updateStatusByIds(@Param("ids") Collection<Long> ids, @Param("status") SeatStatus status);
+    boolean existsByEventId(Long eventId);
 
     long countByEventIdAndHoldReference(Long eventId, String holdReference);
 
@@ -109,6 +98,46 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     int releaseHeldSeatsOfEvent(@Param("eventId") Long eventId);
 
     /**
+     * Turns up to {@code tickets} FREE seats of the event without a hold reference into HELD in one
+     * statement and returns how many rows it changed - the seat-side mirror of
+     * {@link EventRepository#decreaseAvailableTickets}, so the ticket-count reservation path never
+     * picks seat ids in one statement and updates them in another (issue #238). The caller compares
+     * the returned count with what it asked for and rolls back when the plan cannot seat every ticket
+     * it just took from the pool. Seats carrying a hold reference are skipped: they belong to a seat
+     * hold of {@link #holdFreeSeats} and its own release, and taking them would count the same seat
+     * on both paths.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            UPDATE seats SET status = 'HELD'
+            WHERE event_id = :eventId AND status = 'FREE' AND hold_reference IS NULL
+              AND id IN (SELECT picked.id FROM (SELECT s.id FROM seats s
+                         WHERE s.event_id = :eventId AND s.status = 'FREE' AND s.hold_reference IS NULL
+                         ORDER BY s.id FETCH FIRST :tickets ROWS ONLY) picked)
+            """, nativeQuery = true)
+    int claimFreeSeatsWithoutHold(@Param("eventId") Long eventId, @Param("tickets") int tickets);
+
+    /**
+     * Frees up to {@code tickets} HELD seats that carry no hold reference in one statement and returns
+     * how many rows it changed. The ticket-count release gives back exactly that many tickets, so a
+     * repeated release matches no seat any more, frees nothing and restores nothing - the pool can
+     * never be inflated by releasing the same tickets twice (issue #238). A seat of a seat hold keeps
+     * its reference and is released through {@link #releaseSeatsOfHold} instead, which pays back the
+     * counters of that hold itself.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            UPDATE seats SET status = 'FREE'
+            WHERE event_id = :eventId AND status = 'HELD' AND hold_reference IS NULL
+              AND id IN (SELECT picked.id FROM (SELECT s.id FROM seats s
+                         WHERE s.event_id = :eventId AND s.status = 'HELD' AND s.hold_reference IS NULL
+                         ORDER BY s.id FETCH FIRST :tickets ROWS ONLY) picked)
+            """, nativeQuery = true)
+    int releaseHeldSeatsWithoutHold(@Param("eventId") Long eventId, @Param("tickets") int tickets);
+
+    /**
      * Sells the still HELD seats of a hold; the row count lets the caller detect a hold whose
      * seats are not all HELD anymore and roll back instead of selling half of them.
      */
@@ -158,4 +187,23 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     @Transactional
     @Query("DELETE FROM Seat s WHERE s.eventId = :eventId")
     int deleteAllByEventId(@Param("eventId") Long eventId);
+
+    /**
+     * Removes up to {@code seats} FREE seats of the event in one statement and returns how many rows it
+     * deleted - the seat-side counterpart of an organizer lowering the capacity of an event (issue #247).
+     * Only FREE seats are ever removed and the newest ones first, so a seat a customer holds or already
+     * bought keeps its row, and the caller has to make sure beforehand that the seats it wants to drop
+     * are free. The inner selection with {@code FETCH FIRST} mirrors {@link #claimFreeSeatsWithoutHold} so
+     * the statement stays portable over H2 and Postgres, which both reject {@code DELETE ... LIMIT}.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            DELETE FROM seats
+            WHERE event_id = :eventId AND status = 'FREE'
+              AND id IN (SELECT picked.id FROM (SELECT s.id FROM seats s
+                         WHERE s.event_id = :eventId AND s.status = 'FREE'
+                         ORDER BY s.id DESC FETCH FIRST :seats ROWS ONLY) picked)
+            """, nativeQuery = true)
+    int deleteFreeSeatsOfEvent(@Param("eventId") Long eventId, @Param("seats") int seats);
 }

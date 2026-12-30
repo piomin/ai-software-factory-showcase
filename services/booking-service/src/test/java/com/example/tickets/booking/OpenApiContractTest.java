@@ -1,5 +1,6 @@
 package com.example.tickets.booking;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +46,33 @@ class OpenApiContractTest {
 
         assertThat(body).contains("\"openapi\"");
         assertThat(body).contains("/api/bookings");
+    }
+
+    @Test
+    void apiDocs_documentsTheCustomerTicketList() throws Exception {
+        String body = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat((Object) JsonPath.read(body, "$.paths['/api/bookings/{id}/tickets'].get")).isNotNull();
+        assertThat((Object) JsonPath.read(body,
+                "$.paths['/api/bookings/{id}/tickets'].get.parameters[?(@.name == 'X-Customer-Id')][0]"))
+                .isNotNull();
+        for (String code : java.util.List.of("200", "401", "404", "409")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.paths['/api/bookings/{id}/tickets'].get.responses['" + code + "']"))
+                    .as("response " + code + " is documented").isNotNull();
+        }
+        for (String field : java.util.List.of("code", "status", "seat", "event")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['BookingTicketResponse'].properties['" + field + "']"))
+                    .as("field " + field + " is documented").isNotNull();
+        }
+        for (String field : java.util.List.of("name", "venue", "city", "date", "startsAt")) {
+            assertThat((Object) JsonPath.read(body,
+                    "$.components.schemas['TicketEventResponse'].properties['" + field + "']"))
+                    .as("event field " + field + " is documented").isNotNull();
+        }
     }
 
     @Test

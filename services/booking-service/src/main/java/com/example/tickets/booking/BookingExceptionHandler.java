@@ -75,10 +75,31 @@ class BookingExceptionHandler {
         return problemDetail;
     }
 
+    /**
+     * Cancelling a confirmed booking whose ticket was already scanned (req 3.2, issue #231): the
+     * holder used the ticket, so the money stays where it is and the caller must sort the refund out
+     * with support instead.
+     */
+    @ExceptionHandler(TicketUsedException.class)
+    ProblemDetail handleTicketUsed(TicketUsedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Ticket Already Used");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     @ExceptionHandler(PaymentConflictException.class)
     ProblemDetail handlePaymentConflict(PaymentConflictException ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
         problemDetail.setTitle("Payment Conflict");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
+    @ExceptionHandler(BookingNotConfirmedException.class)
+    ProblemDetail handleBookingNotConfirmed(BookingNotConfirmedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Booking Not Confirmed");
         problemDetail.setDetail(ex.getMessage());
         return problemDetail;
     }

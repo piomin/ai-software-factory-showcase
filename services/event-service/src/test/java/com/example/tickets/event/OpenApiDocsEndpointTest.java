@@ -61,6 +61,9 @@ class OpenApiDocsEndpointTest {
     @MockitoBean
     private EventCancellationService cancellationService;
 
+    @MockitoBean
+    private TicketCountService ticketCountService;
+
     @Test
     void apiDocs_returnsOpenApiDocumentOfEventPaths() throws Exception {
         String body = apiDocs();

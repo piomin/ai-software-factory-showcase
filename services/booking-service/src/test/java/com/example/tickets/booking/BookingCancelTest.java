@@ -57,6 +57,12 @@ class BookingCancelTest {
     private PaymentRepository paymentRepository;
 
     @Autowired
+    private TicketRepository ticketRepository;
+
+    @Autowired
+    private TicketCodeGenerator ticketCodeGenerator;
+
+    @Autowired
     private BookingService bookingService;
 
     @MockitoBean
@@ -96,6 +102,13 @@ class BookingCancelTest {
     private long successPayment(long bookingId, String amount) {
         return paymentRepository.save(new Payment(null, bookingId, new BigDecimal(amount),
                 Payment.Status.SUCCESS, NOW, "1234")).getId();
+    }
+
+    private Ticket ticket(long bookingId, TicketStatus status, String seatLabel) {
+        LocalDateTime checkedInAt = status == TicketStatus.USED ? NOW.minusMinutes(5) : null;
+        Long checkedInBy = status == TicketStatus.USED ? 9L : null;
+        return ticketRepository.save(new Ticket(null, ticketCodeGenerator.generate(), bookingId,
+                EVENT_ID, seatLabel, status, NOW, checkedInAt, checkedInBy, "Guest " + seatLabel));
     }
 
     @Test
@@ -145,6 +158,64 @@ class BookingCancelTest {
         assertThat(payments).hasSize(1);
         assertThat(payments.get(0).getStatus()).isEqualTo(Payment.Status.REFUNDED);
         verify(eventServiceClient, times(1)).releaseTickets(EVENT_ID, 2);
+    }
+
+    /**
+     * Req 3.1: cancelling a confirmed reservation voids every VALID ticket of the booking in the
+     * same transaction that cancels and refunds it.
+     */
+    @Test
+    void cancel_confirmed_voidsValidTicketsAndRefunds() throws Exception {
+        Booking booking = save(confirmed("30.00"));
+        long paymentId = successPayment(booking.getId(), "30.00");
+        ticket(booking.getId(), TicketStatus.VALID, "A1");
+        ticket(booking.getId(), TicketStatus.VALID, "A2");
+
+        mockMvc.perform(post("/api/bookings/" + booking.getId() + "/cancel")
+                        .header(CUSTOMER_ID, OWNER)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        assertThat(bookingRepository.findById(booking.getId()).orElseThrow().getStatus())
+                .isEqualTo(Booking.Status.CANCELLED);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus())
+                .isEqualTo(Payment.Status.REFUNDED);
+        List<Ticket> tickets = ticketRepository.findByBookingId(booking.getId());
+        assertThat(tickets).hasSize(2)
+                .allSatisfy(t -> assertThat(t.getStatus()).isEqualTo(TicketStatus.VOID));
+    }
+
+    /**
+     * Negative case (req 3.2): a single USED ticket refuses the cancel with 409 Problem Details.
+     * Nothing is refunded, the booking stays CONFIRMED and no ticket changes - the VALID one in
+     * particular is not voided.
+     */
+    @Test
+    void cancel_confirmedWithUsedTicket_returns409AndRefundsNothing() throws Exception {
+        Booking booking = save(confirmed("30.00"));
+        long paymentId = successPayment(booking.getId(), "30.00");
+        ticket(booking.getId(), TicketStatus.USED, "A1");
+        Ticket valid = ticket(booking.getId(), TicketStatus.VALID, "A2");
+
+        mockMvc.perform(post("/api/bookings/" + booking.getId() + "/cancel")
+                        .header(CUSTOMER_ID, OWNER)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.title").value("Ticket Already Used"))
+                .andExpect(jsonPath("$.detail").value("a ticket has already been used"));
+
+        assertThat(bookingRepository.findById(booking.getId()).orElseThrow().getStatus())
+                .isEqualTo(Booking.Status.CONFIRMED);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus())
+                .isEqualTo(Payment.Status.SUCCESS);
+        List<Ticket> tickets = ticketRepository.findByBookingId(booking.getId());
+        assertThat(tickets).hasSize(2);
+        assertThat(ticketRepository.findById(valid.getId()).orElseThrow().getStatus())
+                .isEqualTo(TicketStatus.VALID);
+        assertThat(tickets).anySatisfy(t -> assertThat(t.getStatus()).isEqualTo(TicketStatus.USED));
+        verify(eventServiceClient, never()).releaseTickets(EVENT_ID, 2);
     }
 
     @Test
