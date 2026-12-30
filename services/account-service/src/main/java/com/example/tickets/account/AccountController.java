@@ -26,10 +26,12 @@ class AccountController {
 
     private final AccountService accountService;
     private final JwtService jwtService;
+    private final AuthProperties authProperties;
 
-    AccountController(AccountService accountService, JwtService jwtService) {
+    AccountController(AccountService accountService, JwtService jwtService, AuthProperties authProperties) {
         this.accountService = accountService;
         this.jwtService = jwtService;
+        this.authProperties = authProperties;
     }
 
     @PostMapping("/register")
@@ -40,7 +42,7 @@ class AccountController {
                 .body(AccountResponse.from(customer));
     }
 
-    @Operation(summary = "Log in", description = "Exchanges e-mail and password for a signed 1-hour JWT. After 5 consecutive failed attempts the account is locked for 5 minutes; a locked account keeps returning the same generic 401 with a Retry-After header and the password is not checked.")
+    @Operation(summary = "Log in", description = "Exchanges e-mail and password for a signed 1-hour JWT. The token carries a role claim: ORGANIZER when the account e-mail is configured in tickets.auth.organizer-emails, CUSTOMER otherwise; the list is evaluated at login only, so a change applies from the next login. After 5 consecutive failed attempts the account is locked for 5 minutes; a locked account keeps returning the same generic 401 with a Retry-After header and the password is not checked.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Authenticated: signed token returned"),
             @ApiResponse(responseCode = "401",
@@ -52,8 +54,8 @@ class AccountController {
     @PostMapping("/login")
     TokenResponse login(@Valid @RequestBody LoginRequest request) {
         Customer customer = accountService.login(request);
-        return new TokenResponse(jwtService.issue(customer), jwtService.expiresInSeconds(),
-                customer.getDisplayName());
+        return new TokenResponse(jwtService.issue(customer, authProperties.roleFor(customer.getEmail())),
+                jwtService.expiresInSeconds(), customer.getDisplayName());
     }
 
     @Operation(summary = "Get own profile", description = "Returns the e-mail and display name of the authenticated customer; the gateway forwards the identity as the X-Customer-Id header.")

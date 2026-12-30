@@ -278,6 +278,8 @@ class AccountControllerTest {
         assertThat(claims.getSubject()).isEqualTo(String.valueOf(customer.getId()));
         assertThat(claims.get("email", String.class)).isEqualTo("ada-login@example.com");
         assertThat(claims.get("displayName", String.class)).isEqualTo("Ada Lovelace");
+        // No organizer list is configured in the test profile, so the default role is issued (issue #218).
+        assertThat(claims.get("role", String.class)).isEqualTo(AuthProperties.ROLE_CUSTOMER);
         assertThat(claims.getIssuedAt()).isNotNull();
         assertThat(claims.getExpiration().getTime() - claims.getIssuedAt().getTime()).isEqualTo(3_600_000L);
     }

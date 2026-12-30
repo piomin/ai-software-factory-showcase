@@ -30,7 +30,7 @@ class LoginTokenExpiryTest {
         Customer customer = customerRepository.save(
                 new Customer("expire@example.com", "Ada", passwordEncoder.encode("sup3rSecretPassword")));
 
-        String token = jwtService.issue(customer);
+        String token = jwtService.issue(customer, AuthProperties.ROLE_CUSTOMER);
         assertThat(jwtService.expiresInSeconds()).isZero();
 
         Thread.sleep(1_500);
