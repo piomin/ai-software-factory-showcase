@@ -235,6 +235,9 @@ class EventService {
      * customer held just as the event went off sale are released here, in the same commit that hides
      * the event from the catalogue. Only HELD seats move - already-SOLD seats belong to completed
      * bookings and are freed by the refund sweep through the per-hold release, never by cancelling.
+     * Those freed seats are also paid back to the ticket pool in this transaction, by exactly the number
+     * of seats that moved (issue #238): the later sweep releases no seat of its own and so restores no
+     * ticket, which is what keeps a cancellation and its refunds from counting the same seat twice.
      */
     @Transactional
     CancellationStage markCancelled(AuthenticatedPrincipal principal, long id, String reason) {
@@ -251,9 +254,22 @@ class EventService {
         event.setCancellationPending(true);
         Event cancelled = eventRepository.saveAndFlush(event);
         int freedHolds = seatRepository.releaseHeldSeatsOfEvent(id);
-        log.info("Cancelled event {} of organizer {}; released {} still-held seats so no active hold "
-                        + "survives the cancellation - refunds stay pending until booking service reports a "
-                        + "complete sweep", id, principal.userId(), freedHolds);
+        if (freedHolds > 0) {
+            // the freed seats were taken out of the ticket pool by the hold or the quantity reservation
+            // that held them, so the pool is paid back here, once: the refund sweep that follows frees
+            // no seat of its own any more and therefore restores no ticket either (issue #238)
+            eventRepository.increaseAvailableTickets(id, freedHolds);
+            // the counters moved in a bulk statement that the managed entity knows nothing about, and the
+            // session of this request outlives this transaction: without mirroring the new values onto the
+            // entity, the next write to it - clearing cancellationPending in settleCancellation - would
+            // flush the stale counters back over the ones just written
+            cancelled.setSoldTickets(Math.max(0, cancelled.getSoldTickets() - freedHolds));
+            cancelled.setAvailableTickets(cancelled.getAvailableTickets() + freedHolds);
+        }
+        log.info("Cancelled event {} of organizer {}; released {} still-held seat(s) and returned {} ticket(s) to "
+                        + "the pool so no active hold survives the cancellation - refunds stay pending until booking "
+                        + "service reports a complete sweep",
+                id, principal.userId(), freedHolds, freedHolds);
         return new CancellationStage(cancelled, true);
     }
 

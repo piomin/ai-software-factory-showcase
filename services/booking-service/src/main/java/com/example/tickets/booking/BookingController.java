@@ -159,6 +159,31 @@ class BookingController {
         return ResponseEntity.ok(toResponse(bookingService.cancel(id, customerId)));
     }
 
+    @Operation(summary = "List the tickets of one of your own confirmed bookings",
+            description = "Only the owning customer can read the tickets, codes included. An id owned "
+                    + "by another customer, a legacy booking without an owner and an unknown id are "
+                    + "answered with the very same 404 Problem Details as GET /api/bookings/{id}, so "
+                    + "existing ids are not revealed (req 4.4). Each ticket carries the current event "
+                    + "data read live from event-service, not a snapshot (assumption 6).")
+    @ApiResponse(responseCode = "200", description = "The booking's tickets with the current event data",
+            content = @Content(schema = @Schema(implementation = BookingTicketResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Missing X-Customer-Id identity header",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No booking with this id is owned by the caller - "
+            + "unknown id, owned by another customer or legacy without an owner; identical body in all cases",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The caller's booking exists but is not CONFIRMED "
+                    + "(pending payment, cancelled or expired), so it has no ticket list",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @GetMapping("/{id}/tickets")
+    List<BookingTicketResponse> listBookingTickets(
+            @Parameter(description = "Booking id")
+            @PathVariable long id,
+            @Parameter(description = "Id of the authenticated customer, set by the gateway", required = true)
+            @RequestHeader("X-Customer-Id") Long customerId) {
+        return bookingService.ticketsFor(id, customerId);
+    }
+
     /**
      * A reservation is either seat-based or a plain ticket count, never both and never neither
      * (req 4.4, assumption 5). Checked here because Bean Validation has no constraint spanning two

@@ -3,6 +3,7 @@ package com.example.tickets.event;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 public record EventResponse(Long id,
                             String name,
@@ -10,6 +11,7 @@ public record EventResponse(Long id,
                             String city,
                             String description,
                             LocalDate date,
+                            LocalDateTime startsAt,
                             EventStatus status,
                             int availableTickets,
                             BigDecimal price) {
@@ -22,6 +24,7 @@ public record EventResponse(Long id,
                 event.getCity(),
                 event.getDescription(),
                 event.getDate(),
+                event.getStartsAt(),
                 event.reportedStatus(clock),
                 availableTickets,
                 event.getPrice());

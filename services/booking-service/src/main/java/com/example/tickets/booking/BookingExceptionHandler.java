@@ -96,6 +96,14 @@ class BookingExceptionHandler {
         return problemDetail;
     }
 
+    @ExceptionHandler(BookingNotConfirmedException.class)
+    ProblemDetail handleBookingNotConfirmed(BookingNotConfirmedException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(HttpStatus.CONFLICT.value());
+        problemDetail.setTitle("Booking Not Confirmed");
+        problemDetail.setDetail(ex.getMessage());
+        return problemDetail;
+    }
+
     /**
      * A request that reached the service without the {@code X-Customer-Id} header the gateway
      * injects has no verifiable caller - answered 401 like the gateway itself does for anonymous

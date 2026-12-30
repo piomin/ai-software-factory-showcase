@@ -95,6 +95,9 @@ class EventManagementControllerTest {
     @MockitoBean
     private EventCancellationClient bookingClient;
 
+    @MockitoBean
+    private TicketCountService ticketCountService;
+
     @TestConfiguration
     static class FixedClockConfiguration {
 

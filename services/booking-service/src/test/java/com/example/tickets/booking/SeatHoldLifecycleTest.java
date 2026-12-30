@@ -77,7 +77,8 @@ class SeatHoldLifecycleTest {
         SeatHoldCoordinator coordinator = new SeatHoldCoordinator(bookingSeatRepository, eventServiceClient);
         bookingController = new BookingController(bookingRepository, bookingSeatRepository,
                 eventServiceClient, bookingService, clock);
-        realBookingService = new BookingService(bookingRepository, paymentRepository, coordinator, ticketRepository);
+        realBookingService = new BookingService(bookingRepository, paymentRepository, coordinator,
+                ticketRepository, eventServiceClient);
         paymentService = new PaymentService(bookingService, paymentRepository, coordinator,
                 new TicketIssuer(ticketRepository, bookingSeatRepository, new TicketCodeGenerator(), clock), clock);
     }

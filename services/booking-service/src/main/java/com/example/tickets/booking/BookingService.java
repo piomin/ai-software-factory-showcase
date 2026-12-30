@@ -42,13 +42,16 @@ class BookingService {
     private final PaymentRepository paymentRepository;
     private final SeatHoldCoordinator seatHoldCoordinator;
     private final TicketRepository ticketRepository;
+    private final EventServiceClient eventServiceClient;
 
     BookingService(BookingRepository bookingRepository, PaymentRepository paymentRepository,
-                   SeatHoldCoordinator seatHoldCoordinator, TicketRepository ticketRepository) {
+                   SeatHoldCoordinator seatHoldCoordinator, TicketRepository ticketRepository,
+                   EventServiceClient eventServiceClient) {
         this.bookingRepository = bookingRepository;
         this.paymentRepository = paymentRepository;
         this.seatHoldCoordinator = seatHoldCoordinator;
         this.ticketRepository = ticketRepository;
+        this.eventServiceClient = eventServiceClient;
     }
 
     /**
@@ -72,6 +75,36 @@ class BookingService {
             throw new BookingNotFoundException(bookingId);
         }
         return booking;
+    }
+
+    /**
+     * The tickets of the caller's own confirmed reservation (#237, req 4.1, assumption 6), each with
+     * the event data read <em>live</em> from event-service rather than a booking-time snapshot.
+     * Ownership runs first, through {@link #requireOwnedBooking(long, Long, boolean)}: an id owned by
+     * another customer, a legacy booking without an owner and an unknown id all raise the identical
+     * {@link BookingNotFoundException} -> 404, so neither the existence of a foreign booking nor its
+     * tickets is ever revealed (req 4.4). Only a CONFIRMED booking has tickets; any other status of
+     * the caller's own booking is a 409. The ticket codes are returned here - the owner may see them -
+     * but are deliberately never logged (N5).
+     */
+    @Transactional(readOnly = true)
+    List<BookingTicketResponse> ticketsFor(long bookingId, Long customerId) {
+        Booking booking = requireOwnedBooking(bookingId, customerId, false);
+        if (booking.getStatus() != Booking.Status.CONFIRMED) {
+            throw new BookingNotConfirmedException("tickets exist only for a confirmed reservation");
+        }
+        List<Ticket> tickets = ticketRepository.findByBookingId(bookingId);
+        if (tickets.isEmpty()) {
+            return List.of();
+        }
+        BookingTicketResponse.TicketEventResponse event =
+                BookingTicketResponse.TicketEventResponse.from(eventServiceClient.getEvent(booking.getEventId()));
+        // N5: only the count is logged, never a code.
+        log.debug("Served {} tickets for bookingId={}", tickets.size(), bookingId);
+        return tickets.stream()
+                .map(ticket -> new BookingTicketResponse(ticket.getCode(), ticket.getStatus(),
+                        ticket.getSeatLabel(), event))
+                .toList();
     }
 
     @Transactional
