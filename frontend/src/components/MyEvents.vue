@@ -254,19 +254,20 @@ function messageOf(reason: unknown): string {
 .capacity-cell {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-2xs);
   min-width: 8rem;
 }
 
+/* Sold-vs-capacity bar: track and fill are surface and success tokens, no light-theme leftovers (#313). */
 .capacity-bar {
-  background-color: #ddd;
-  border-radius: 4px;
-  height: 0.5rem;
+  background-color: var(--color-surface-raised);
+  border-radius: var(--radius-xs);
+  height: var(--space-xs);
   overflow: hidden;
 }
 
 .capacity-bar-fill {
-  background-color: #1b7f3a;
+  background-color: var(--color-success);
   display: block;
   height: 100%;
 }
@@ -278,11 +279,11 @@ function messageOf(reason: unknown): string {
 }
 
 .actions button + button {
-  margin-left: 0.25rem;
+  margin-left: var(--space-2xs);
 }
 
 .check-in {
-  margin-left: 0.75rem;
+  margin-left: var(--space-s);
 }
 
 .cancel-reason {
@@ -290,17 +291,17 @@ function messageOf(reason: unknown): string {
 }
 
 .no-access {
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 1rem;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
+  padding: var(--space-m);
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .no-access-message {
-  color: #b00020;
+  color: var(--color-danger);
   font-weight: 600;
 }
 </style>

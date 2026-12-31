@@ -333,47 +333,49 @@ function startsAtOf(event: ManagedEvent | null): string {
 .event-form {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--space-m);
 }
 
+/* Fieldsets and the preview are token-skinned like the rest of the redesign (#313): the light-theme
+   borders and 4px radii this form carried from before #260 are gone. */
 .fieldset {
-  border: 1px solid #ddd;
-  border-radius: 4px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin: 0 0 0.75rem;
-  padding: 0.75rem;
+  gap: var(--space-s);
+  margin: 0 0 var(--space-s);
+  padding: var(--space-s);
 }
 
 .fieldset legend {
   font-weight: 600;
-  padding: 0 0.25rem;
+  padding: 0 var(--space-2xs);
 }
 
 .fieldset input[type='datetime-local'],
 .fieldset input[type='number'] {
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
   font-size: 1rem;
-  padding: 0.5rem;
+  padding: var(--space-xs);
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .form-actions button + button {
-  margin-left: 0.5rem;
+  margin-left: var(--space-xs);
 }
 
 .preview {
-  border: 1px solid #ddd;
-  border-radius: 4px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
+  gap: var(--space-xs);
+  padding: var(--space-s);
 }
 
 .preview-heading {
@@ -388,7 +390,7 @@ function startsAtOf(event: ManagedEvent | null): string {
 .preview-card {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
+  gap: var(--space-3xs);
 }
 
 .preview-card p {
@@ -401,7 +403,7 @@ function startsAtOf(event: ManagedEvent | null): string {
 
 .preview-date,
 .preview-place {
-  color: #555;
+  color: var(--color-text-muted);
   font-size: 0.875rem;
 }
 </style>

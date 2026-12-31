@@ -555,14 +555,19 @@ function onCancelled(cancelled: Booking): void {
   color: var(--color-danger);
 }
 
-/* The success moment (req 7.5): the issued reservation settles and the PAID stamp presses in.
-   Both run exactly one --motion-payment-success (1.5s), so the whole moment never runs longer. */
+/* The success moment (req 7.5 of #260): the issued reservation settles and the PAID stamp presses
+   in. Both run exactly one --motion-payment-success (1.5 s) and no more, in parallel and with no
+   delay, so the whole moment - not just one of the two animations - never runs longer than the
+   single cap the token stands for (12.1). `both` holds each element in the animation's own start
+   and end state, so neither the card nor the stamp flashes an in-between frame first; the stamp
+   keeps the transform it rests on, so the moment ends in exactly the state a reduced-motion visitor
+   is given outright (12.3, and the fallback below). */
 .reservation-ticket {
   margin-bottom: var(--space-l);
 }
 
 .reservation-ticket.is-paid {
-  animation: reservation-issued var(--motion-payment-success) var(--easing-entrance);
+  animation: reservation-issued var(--motion-payment-success) var(--easing-entrance) both;
 }
 
 .ticket-main {
@@ -586,7 +591,7 @@ function onCancelled(cancelled: Booking): void {
   text-transform: uppercase;
   top: 50%;
   transform: translate(-50%, -50%) rotate(-8deg);
-  animation: paid-stamp-pressed var(--motion-payment-success) var(--easing-exit);
+  animation: paid-stamp-pressed var(--motion-payment-success) var(--easing-exit) both;
 }
 
 @keyframes reservation-issued {
@@ -620,7 +625,10 @@ function onCancelled(cancelled: Booking): void {
   }
 }
 
-/* Reduced motion: the same finished moment appears instantly, with nothing in between (req 7.5). */
+/* Reduced motion (12.3): the same finished moment appears instantly, with nothing in between
+   (req 7.5). `styles/tokens.css` already switches every animation off; this repeats the switch for
+   the two elements whose resting state is the paid ticket and a pressed stamp, so what a
+   reduced-motion visitor sees is the settled moment rather than an unstyled card. */
 @media (prefers-reduced-motion: reduce) {
   .reservation-ticket.is-paid,
   .paid-stamp {

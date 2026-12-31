@@ -110,9 +110,11 @@ function messageOf(reason: unknown): string {
   justify-content: flex-end;
 }
 
+/* Last pre-redesign colors of the organizer screens are gone (#313): the error reads in the
+   danger token, the spacing comes off the spacing scale. */
 .error {
-  color: #b00020;
+  color: var(--color-danger);
   max-width: 72rem;
-  margin: 0.5rem auto;
+  margin: var(--space-xs) auto;
 }
 </style>

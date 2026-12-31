@@ -138,9 +138,30 @@ const selectionCount = computed(() => {
   gap: var(--space-xs);
 }
 
+/*
+ * Second half of the seat-selection feedback (issue #313, 12.1 of #260): the line for a seat slides
+ * in from the map side in `--motion-fast`, so a pick is visible on the map and in the summary at the
+ * same time. It runs when the row mounts and once only; the row keeps its remove button while it
+ * animates, so clearing a seat is never held up by the animation (12.2).
+ */
 .selected-seat {
+  animation: selected-seat-in var(--motion-fast) var(--easing-entrance);
   border-bottom: 1px solid var(--color-border-control);
   padding-block: var(--space-2xs);
+}
+
+@keyframes selected-seat-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--space-xs));
+  }
+}
+
+/* Reduced motion (12.3): the seat is in the list on the same frame it was selected. */
+@media (prefers-reduced-motion: reduce) {
+  .selected-seat {
+    animation: none;
+  }
 }
 
 .booking-seat-price {

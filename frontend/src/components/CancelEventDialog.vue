@@ -135,10 +135,12 @@ function messageOf(reasonOfFailure: unknown): string {
 </template>
 
 <style scoped>
+/* The dialog's own text colours are the design tokens now (#313): the pre-redesign light-theme
+   values made the warning and the success line unreadable on the dark shell. */
 .cancel-dialog {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-s);
 }
 
 .summary {
@@ -146,25 +148,25 @@ function messageOf(reasonOfFailure: unknown): string {
 }
 
 .cancel-dialog textarea {
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
   font-size: 1rem;
-  padding: 0.5rem;
+  padding: var(--space-xs);
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .warning {
-  color: #8a6d00;
+  color: var(--color-accent);
 }
 
 .success {
-  color: #1b7f3a;
+  color: var(--color-success);
 }
 
 .dialog-actions button + button {
-  margin-left: 0.5rem;
+  margin-left: var(--space-xs);
 }
 </style>

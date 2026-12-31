@@ -250,8 +250,16 @@ function asSentence(value: string): string {
       </form>
 
       <div class="check-in-answer" :class="outcomeClass">
+        <!--
+          `:key` on the answer text re-mounts this aria-hidden icon whenever the answer changes, which
+          is what replays its entrance (#313): at the door the same outcome can follow each other and
+          a class alone would not restart the animation. The live region below is deliberately NOT
+          keyed - it must never be added or removed, only its text changes - and the icon carries no
+          text, so what a screen reader reads out is still exactly the plain line it was.
+        -->
         <span
           v-if="resultIconName !== null"
+          :key="resultMessage"
           class="result-icon"
           :data-icon="resultIconName"
           aria-hidden="true"
@@ -424,6 +432,67 @@ function asSentence(value: string): string {
 .check-in-answer.outcome-unavailable .result-icon,
 .check-in-answer.outcome-refused .result-icon {
   color: var(--color-danger);
+}
+
+/*
+ * Motion explains the answer (issue #313, 12.1 of #260): an admitted guest settles into place, every
+ * refusal is nudged sideways, so the two answers differ in movement as well as in icon and words -
+ * readable across a queue without a colour check and without a single extra word in the announced
+ * line. `--motion-interaction` (300 ms) is the cap, not a wait: the code field is already empty and
+ * focused before the cue runs and the cue is aria-hidden, so the next scan never queues behind it
+ * (12.2).
+ */
+.check-in-answer.outcome-admitted .result-icon {
+  animation: outcome-admitted var(--motion-interaction) var(--easing-entrance);
+}
+
+.check-in-answer.outcome-already-used .result-icon,
+.check-in-answer.outcome-void .result-icon,
+.check-in-answer.outcome-not-found .result-icon,
+.check-in-answer.outcome-closed .result-icon,
+.check-in-answer.outcome-no-access .result-icon,
+.check-in-answer.outcome-unavailable .result-icon,
+.check-in-answer.outcome-refused .result-icon {
+  animation: outcome-refused var(--motion-interaction) var(--easing-standard);
+}
+
+@keyframes outcome-admitted {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+
+  60% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes outcome-refused {
+  0% {
+    opacity: 0;
+    transform: translateX(var(--space-2xs));
+  }
+
+  30% {
+    opacity: 1;
+    transform: translateX(calc(var(--space-2xs) * -1));
+  }
+
+  60% {
+    transform: translateX(var(--space-2xs));
+  }
+
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* Reduced motion (12.3): the answer is simply there, at full size and centred, the moment the
+   attempt is over. */
+@media (prefers-reduced-motion: reduce) {
+  .check-in-answer .result-icon {
+    animation: none;
+  }
 }
 
 .check-in-result {

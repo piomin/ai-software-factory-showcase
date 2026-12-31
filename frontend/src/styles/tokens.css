@@ -57,6 +57,38 @@
   color-scheme: dark;
 }
 
+/*
+ * Reduced motion (12.3 of #260) - the single place the app answers a "reduce motion" request.
+ * One global rule turns every animation and every transition, in the kit and in every screen, into
+ * an immediate change: the element is drawn in the state it was animating towards and nothing
+ * happens in between. `!important` is what makes it a floor no component can opt out of; a component
+ * that animates a *state* (the PAID stamp, the skeleton pulse, the spinner) still repeats the
+ * fallback next to its own keyframes, because there the finished state is the point.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * The same blanket switch as an attribute, so the instant-change path can be turned on explicitly -
+ * from a test (see `styles/reducedMotion.ts`) or later from a user control - on a platform whose
+ * media query cannot be reached. Same declarations, same floor.
+ */
+[data-motion='reduced'],
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 /* Dark base: the app is dark end to end; headings/event names use Bricolage Grotesque. */
 body {
   margin: 0;

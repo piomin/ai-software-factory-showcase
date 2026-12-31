@@ -6,6 +6,14 @@ import viewSource from './BookingDetails.vue?raw'
 import { router } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import { formatPln } from '../utils/formatPrice'
+import {
+  declarationsWithDelay,
+  declarationsWithLiteralDuration,
+  hasInstantChangeFallback,
+  reducedMotionBlocks,
+  stylesOf,
+  timedDeclarations,
+} from '../styles/reducedMotion'
 import type { Booking, PaymentResult } from '../api/bookings'
 import type { Event } from '../api/events'
 
@@ -780,23 +788,21 @@ describe('BookingDetails', () => {
   })
 
   it('animates the success moment at most 1.5s and renders it instantly under reduced motion (req 7.5)', () => {
-    const styles = viewSource.match(/<style[^>]*>[\s\S]*?<\/style>/gu)?.join('\n') ?? ''
-    const animations = (styles.match(/animation:[^;]+;/gu) ?? []).filter(
-      (declaration) => !/\bnone\b/u.test(declaration),
-    )
+    const styles = stylesOf(viewSource)
+    const animations = timedDeclarations(styles, 'animation')
     expect(animations.length).toBeGreaterThanOrEqual(2)
 
     // Only the dedicated 1.5s payment token drives the moment - no literal or longer durations,
     // and no delay that would push the total beyond it.
+    expect(declarationsWithLiteralDuration(styles, 'animation')).toEqual([])
+    expect(declarationsWithDelay(styles)).toEqual([])
     for (const declaration of animations) {
       expect(declaration).toContain('var(--motion-payment-success)')
-      expect(declaration).not.toMatch(/\b\d+(?:\.\d+)?m?s\b/u)
-      expect(declaration).not.toMatch(/animation-delay|delay:/u)
     }
 
-    const reducedMotion = styles.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/u)
-    expect(reducedMotion).not.toBeNull()
-    expect(reducedMotion![0]).toContain('animation: none;')
+    // Reduced motion shows a finished ticket, not a card caught mid-stamp.
+    expect(hasInstantChangeFallback(styles)).toBe(true)
+    expect(reducedMotionBlocks(styles)[0]).toContain('animation: none;')
   })
 
   it('asks for confirmation before cancelling and then shows CANCELLED', async () => {
