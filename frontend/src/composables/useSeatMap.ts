@@ -27,7 +27,8 @@ export const BOOKING_UNAVAILABLE = 'Booking is temporarily unavailable, please t
  * {@link limitWarning} (1.4). The running total is derived from the selected ones, and a 409 from
  * the booking call drops the conflicting seats from the selection and reloads the map (3.3/6.4).
  * Selected ids that stop being FREE after any reload are pruned so the summary can never offer a
- * seat that is no longer bookable.
+ * seat that is no longer bookable, and named through {@link prunedSeats} so the customer learns
+ * which seats were lost (4.2/4.3).
  *
  * Loads split into a first load and refreshes (4.1/4.4): while no map has been rendered yet
  * {@link loading} covers the placeholder, afterwards the already rendered sectors/seats stay on
@@ -35,6 +36,9 @@ export const BOOKING_UNAVAILABLE = 'Booking is temporarily unavailable, please t
  * the refresh control). A refresh failure keeps the last known map, reports through
  * {@link refreshError} instead of {@link loadError}, and never touches the conflict messages of a
  * failed reservation, so a failing reload after a 409 shows both.
+ *
+ * Every reload that drops selected seats because they stopped being FREE names them through
+ * {@link prunedSeats} so the UI can report the lost seats instead of pruning silently (4.2/4.3).
  */
 export function useSeatMap(eventId: number) {
   const sectors = ref<SeatSector[]>([])
@@ -56,6 +60,14 @@ export function useSeatMap(eventId: number) {
   const reserveError = ref<string | null>(null)
   const unavailableSeats = ref<UnavailableSeat[]>([])
   const created = ref<Booking | null>(null)
+
+  /**
+   * Selected seats the most recent reload removed from the selection because they were no longer
+   * FREE, named (sector, row, number) so the UI can report them next to the reserve button (4.2).
+   * Cleared by the next load and by any accepted selection change; seats a 409 already named
+   * through {@link unavailableSeats} never appear here again.
+   */
+  const prunedSeats = ref<Seat[]>([])
 
   const seatsById = computed(() => new Map(seats.value.map((seat) => [seat.id, seat])))
 
@@ -91,11 +103,13 @@ export function useSeatMap(eventId: number) {
       loading.value = true
       loadError.value = null
     }
+    prunedSeats.value = []
+    const previousSeats = seats.value
     try {
       const map = await fetchSeatMap(eventId)
       sectors.value = map.sectors
       seats.value = map.seats
-      pruneSelection()
+      pruneSelection(previousSeats)
       mapRendered.value = true
     } catch (reason: unknown) {
       const message = messageOf(reason, SEAT_MAP_UNAVAILABLE)
@@ -129,6 +143,7 @@ export function useSeatMap(eventId: number) {
     if (selectedIds.value.includes(seat.id)) {
       selectedIds.value = selectedIds.value.filter((id) => id !== seat.id)
       limitWarning.value = null
+      prunedSeats.value = []
       return
     }
     if (selectedIds.value.length >= MAX_SEATS) {
@@ -137,22 +152,39 @@ export function useSeatMap(eventId: number) {
     }
     selectedIds.value = [...selectedIds.value, seat.id]
     limitWarning.value = null
+    prunedSeats.value = []
   }
 
   /** Empties the selection from the summary's "Clear all" action (2.x). */
   function clearSelection(): void {
     selectedIds.value = []
     limitWarning.value = null
+    prunedSeats.value = []
   }
 
-  function pruneSelection(): void {
-    selectedIds.value = selectedIds.value.filter((id) => seatsById.value.get(id)?.status === 'FREE')
+  /**
+   * Drops every selected id that is not FREE on the freshly loaded map and names what it removed
+   * in {@link prunedSeats}. Ids gone from the new map entirely are named from `previousSeats`, the
+   * list as it stood before the reload, so a vanished seat is still reportable.
+   */
+  function pruneSelection(previousSeats: Seat[]): void {
+    const dropped = selectedIds.value.filter((id) => seatsById.value.get(id)?.status !== 'FREE')
+    if (dropped.length === 0) {
+      return
+    }
+    const previousById = new Map(previousSeats.map((seat) => [seat.id, seat]))
+    prunedSeats.value = dropped.flatMap((id) => {
+      const seat = seatsById.value.get(id) ?? previousById.get(id)
+      return seat === undefined ? [] : [seat]
+    })
+    selectedIds.value = selectedIds.value.filter((id) => !dropped.includes(id))
   }
 
   /** Places the booking; the customer name is not collected client-side anymore (N1). */
   async function reserve(): Promise<Booking | null> {
     reserveError.value = null
     unavailableSeats.value = []
+    prunedSeats.value = []
     if (!canReserve.value) {
       return null
     }
@@ -195,6 +227,7 @@ export function useSeatMap(eventId: number) {
     reserving,
     reserveError,
     unavailableSeats,
+    prunedSeats,
     created,
     load,
     isSelected,

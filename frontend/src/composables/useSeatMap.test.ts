@@ -6,6 +6,7 @@ import { ApiError, createBookingWithSeats } from '../api/bookings'
 import { fetchSeatMap } from '../api/seats'
 import type { Seat, SeatMap as SeatMapDto } from '../api/seats'
 import {
+  BOOKING_UNAVAILABLE,
   MAX_SEATS,
   SEAT_LIMIT_MESSAGE,
   SEAT_MAP_UNAVAILABLE,
@@ -193,6 +194,69 @@ describe('useSeatMap', () => {
     expect(map.refreshError.value).toBe(SEAT_MAP_UNAVAILABLE)
     expect(map.loadError.value).toBeNull()
     expect(map.selectedIds.value).toEqual([102])
+    expect(map.prunedSeats.value).toHaveLength(0)
+  })
+
+  it('names the selected seats a reload turned unavailable through prunedSeats and clears the report on the next load or toggle', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+
+    const pruned = seatMapDto(3)
+    pruned.seats[1] = { ...pruned.seats[1], status: 'SOLD' }
+    vi.mocked(fetchSeatMap).mockResolvedValue(pruned)
+    await map.load()
+
+    expect(map.selectedIds.value).toEqual([101])
+    expect(map.prunedSeats.value).toHaveLength(1)
+    expect(map.prunedSeats.value[0]?.id).toBe(102)
+    expect(map.prunedSeats.value[0]).toMatchObject({ sectorName: 'Standard', row: 'A', number: 102 })
+    expect(map.total.value).toBe(50)
+
+    vi.mocked(fetchSeatMap).mockResolvedValue(seatMapDto(3))
+    await map.load()
+    expect(map.prunedSeats.value).toHaveLength(0)
+
+    map.toggleSeat(map.seats.value[1])
+    expect(map.selectedIds.value).toEqual([101, 102])
+    vi.mocked(fetchSeatMap).mockResolvedValue(pruned)
+    await map.load()
+    expect(map.prunedSeats.value).toHaveLength(1)
+
+    map.toggleSeat(map.seats.value[2])
+    expect(map.prunedSeats.value).toHaveLength(0)
+  })
+
+  it('names a selected seat that vanished from the reloaded map using the seat list before the reload', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+
+    vi.mocked(fetchSeatMap).mockResolvedValue({
+      eventId: 7,
+      sectors: [{ id: 1, name: 'Standard', price: 50 }],
+      seats: [freeSeat(101), freeSeat(103)],
+    })
+    await map.load()
+
+    expect(map.selectedIds.value).toEqual([101])
+    expect(map.prunedSeats.value).toHaveLength(1)
+    expect(map.prunedSeats.value[0]?.id).toBe(102)
+    expect(map.prunedSeats.value[0]?.row).toBe('A')
+  })
+
+  it('keeps the whole selection and reports nothing pruned when reserving fails with a 5xx', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+    vi.mocked(createBookingWithSeats).mockRejectedValue(new Error('booking-service is down'))
+
+    await map.reserve()
+
+    expect(map.reserveError.value).toBe(BOOKING_UNAVAILABLE)
+    expect(map.selectedIds.value).toEqual([101, 102])
+    expect(map.prunedSeats.value).toHaveLength(0)
+    expect(fetchSeatMap).toHaveBeenCalledTimes(1)
   })
 })
 

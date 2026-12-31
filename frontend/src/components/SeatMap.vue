@@ -15,7 +15,11 @@
  * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
  * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
- * changes (N2/N3). Refreshing the map never replaces the rendered grid: the placeholder shows only
+ * changes (N2/N3). The conflict feedback renders in the summary right below the "Reserve seats"
+ * button, where the customer reads it with the updated total and can retry at once (4.2/4.3): a 409
+ * names each lost seat through {@link unavailableSeats} and a reload that pruned selected seats
+ * names them through {@link prunedSeats}; both also reach the polite live region with the new total
+ * (N3). Refreshing the map never replaces the rendered grid: the placeholder shows only
  * for the first load, while later loads keep the current seats, the scroll position, the focus and
  * the selection on screen; a failing refresh keeps the last known map and offers "Try again" next to
  * the still-visible conflict message (4.1/4.4). The grid collapses into a single tab stop with a roving tabindex: Tab lands on
@@ -70,6 +74,7 @@ const {
   reserving,
   reserveError,
   unavailableSeats,
+  prunedSeats,
   created,
   load,
   isSelected,
@@ -164,6 +169,22 @@ const inspectedSeat = ref<Seat | null>(null)
 
 /** Text read out by screen readers whenever the selection changes (polite live region). */
 const announcement = ref('')
+
+function describeSeat(seat: { sectorName: string; row: string; number: number }): string {
+  return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}`
+}
+
+// Politely announces seats lost to a 409 or to a reload prune, together with the new total (N3).
+watch([unavailableSeats, prunedSeats], ([conflicts, lost]) => {
+  if (conflicts.length === 0 && lost.length === 0) {
+    return
+  }
+  const names = [...conflicts, ...lost].map(describeSeat).join(', ')
+  announcement.value =
+    selectedSeats.value.length > 0
+      ? `We could not keep ${names}; they are no longer available. New total: ${formatPln(total.value)}`
+      : `We could not keep ${names}; they are no longer available and your selection is now empty.`
+})
 
 function isSelectedFree(seat: Seat): boolean {
   return seat.status === 'FREE' && isSelected(seat.id)
@@ -447,13 +468,6 @@ async function onReserve(): Promise<void> {
       >
         Try again
       </button>
-      <p v-if="reserveError" class="error reserve-error" role="alert">{{ reserveError }}</p>
-      <ul v-if="unavailableSeats.length > 0" class="unavailable-seats" role="alert">
-        <li v-for="seat in unavailableSeats" :key="`u-${seat.id}`" class="unavailable-seat">
-          {{ unavailableLabel(seat) }}
-        </li>
-      </ul>
-
       <p v-if="notBookableMessage !== ''" class="event-not-bookable" role="alert">{{ notBookableMessage }}</p>
 
       <h3 class="map-heading">Choose seats</h3>
@@ -570,6 +584,20 @@ async function onReserve(): Promise<void> {
                 Reserve seats
               </button>
               <p v-if="!canReserve || reserving" class="reserve-reason">{{ reserveDisabledReason }}</p>
+              <p v-if="reserveError" class="error reserve-error" role="alert">{{ reserveError }}</p>
+              <ul v-if="unavailableSeats.length > 0" class="unavailable-seats" role="alert">
+                <li v-for="seat in unavailableSeats" :key="`u-${seat.id}`" class="unavailable-seat">
+                  {{ unavailableLabel(seat) }}
+                </li>
+              </ul>
+              <p v-if="prunedSeats.length > 0" class="lost-seats-message" role="alert">
+                These selected seats are no longer available:
+              </p>
+              <ul v-if="prunedSeats.length > 0" class="lost-seats" role="alert">
+                <li v-for="seat in prunedSeats" :key="`l-${seat.id}`" class="lost-seat">
+                  {{ unavailableLabel(seat) }}
+                </li>
+              </ul>
             </div>
           </template>
         </aside>
@@ -876,8 +904,19 @@ async function onReserve(): Promise<void> {
   font-size: 0.85rem;
 }
 
-.unavailable-seats {
+.unavailable-seats,
+.lost-seats {
+  margin: 0;
+  padding-left: 1.1rem;
   color: #b00020;
+  font-size: 0.85rem;
+}
+
+.lost-seats-message {
+  margin: 0;
+  color: #b00020;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .error {
