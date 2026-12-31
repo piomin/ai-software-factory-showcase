@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import MyReservationsView from './MyReservationsView.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
 import { resetAuth } from '../composables/useAuth'
-import type { Booking } from '../api/bookings'
+import type { Booking, BookingStatus } from '../api/bookings'
 import type { Event } from '../api/events'
 
 const TOKEN_KEY = 'auth.token'
@@ -57,6 +57,42 @@ const seated: Booking = {
     { seatId: 11, sectorName: 'Parterre', row: 'A', number: 5, price: 129.99 },
     { seatId: 12, sectorName: 'Balkon', row: 'B', number: 8, price: 129.99 },
   ],
+}
+
+/** A status the client has never seen must degrade to words, never leak the raw enum (N8). */
+const refunded: Booking = {
+  id: 45,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 1,
+  status: 'REFUNDED' as BookingStatus,
+  amount: 99.99,
+  expiresAt: null,
+}
+
+/** A booking whose status is missing entirely must still render a usable stub (N8). */
+const statusless: Booking = {
+  id: 46,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 1,
+  status: undefined as unknown as BookingStatus,
+  amount: 50,
+  expiresAt: null,
+}
+
+/** A free booking must render `0,00 zl` and not collapse the stub (N8). */
+const free: Booking = {
+  id: 47,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 1,
+  status: 'CONFIRMED',
+  amount: 0,
+  expiresAt: null,
 }
 
 const events: Event[] = [
@@ -277,7 +313,7 @@ describe('MyReservationsView', () => {
     expect(wrapper.find('.booking-row').exists()).toBe(false)
   })
 
-  it('shows the availability message when the list cannot be loaded', async () => {
+  it('shows the availability message with a retry button when the list cannot be loaded', async () => {
     await signInAtMyReservations()
     mockEndpoints({
       [`GET ${BOOKINGS_PATH}`]: {
@@ -290,8 +326,139 @@ describe('MyReservationsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe('Your reservations are temporarily unavailable, please try again later')
+    expect(wrapper.get('.load-error [role="alert"]').text()).toBe('Your reservations are temporarily unavailable, please try again later')
+    expect(wrapper.get('.retry-button').text()).toBe('Retry')
     expect(wrapper.find('.booking-row').exists()).toBe(false)
     expect(wrapper.find('.empty').exists()).toBe(false)
+  })
+
+  it('re-fetches when Retry is clicked after a failed load', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+      },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [oldest] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('.booking-row')).toHaveLength(1)
+    expect(wrapper.get('.booking-row .next-action').text()).toBe('Open tickets')
+  })
+
+  it('shows the loading skeleton while the reservations are being fetched', async () => {
+    await signInAtMyReservations()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined))
+
+    const wrapper = mountView()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.loading-skeleton').exists()).toBe(true)
+    expect(wrapper.find('.booking-row').exists()).toBe(false)
+    expect(wrapper.find('.empty').exists()).toBe(false)
+  })
+
+  it('renders a View stub for a status the client does not know, without leaking the raw enum', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [refunded] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const row = wrapper.get('.booking-row')
+    expect(row.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    expect(row.find('.status').text()).toBe('Refunded')
+    const action = row.get('.next-action')
+    expect(action.text()).toBe('View')
+    expect(action.classes()).toContain('view-link')
+    expect(action.attributes('href')).toBe('/my-reservations/45')
+    expect(wrapper.text()).not.toMatch(/REFUNDED|PENDING_PAYMENT|CONFIRMED|CANCELLED|EXPIRED/)
+  })
+
+  it('renders a View stub when the status is missing entirely', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [statusless] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const row = wrapper.get('.booking-row')
+    expect(row.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    expect(row.find('.status').text()).toBe('-')
+    const action = row.get('.next-action')
+    expect(action.text()).toBe('View')
+    expect(action.attributes('href')).toBe('/my-reservations/46')
+    expect(wrapper.text()).not.toMatch(/undefined|PENDING_PAYMENT/)
+  })
+
+  it('formats a zero amount and keeps the stub intact', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [free] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const row = wrapper.get('.booking-row')
+    expect(normalize(row.find('.booking-amount').text() ?? '')).toBe('0,00 zł')
+    expect(row.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    expect(row.find('.status').text()).toBe('Confirmed')
+  })
+
+  it('renders a very long event name inside the stub', async () => {
+    await signInAtMyReservations()
+    const longName = 'An Extremely Long Festival Name That Should Never Break The Ticket Stub Layout At All'
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [{ ...oldest, eventId: 9 }] },
+      [`GET ${EVENTS_PATH}`]: {
+        status: 200,
+        body: [{ ...(events[0] as Event), id: 9, name: longName }],
+      },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const row = wrapper.get('.booking-row')
+    expect(row.find('.event-name').text()).toBe(longName)
+    expect(row.find('[data-testid="event-poster"]').exists()).toBe(true)
+    expect(row.find('.next-action').exists()).toBe(true)
+  })
+
+  it('renders a fallback stub when the whole event lookup request fails', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [oldest] },
+      [`GET ${EVENTS_PATH}`]: { status: 503, body: { title: 'Service Unavailable', status: 503 } },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const row = wrapper.get('.booking-row')
+    expect(row.find('.event-name').text()).toBe('Event #3')
+    expect(row.find('.booking-date').text()).toBe('-')
+    expect(row.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 })

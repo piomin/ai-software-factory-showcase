@@ -9,12 +9,19 @@
  * `Event #<id>` so a lookup failure never blanks the list.
  * Seat-based bookings list their seats (sector, row and number) instead of the ticket count;
  * bookings created before seat selection keep showing it and never render an empty seat cell.
+ * The three screen states come from the UI kit: a `LoadingSkeleton` while fetching, a danger
+ * `Alert` whose Retry button repeats the very same fetch, and an `EmptyState` for a customer
+ * without reservations - no hand-rolled loading or error text.
  */
 import { onMounted, ref } from 'vue'
 
 import { ApiError, fetchMyBookings, type Booking, type SeatOnBooking } from '../api/bookings'
 import { fetchEvents, type Event } from '../api/events'
+import Alert from '../components/ui/Alert.vue'
+import BaseButton from '../components/ui/BaseButton.vue'
+import EmptyState from '../components/ui/EmptyState.vue'
 import EventPoster from '../components/ui/EventPoster.vue'
+import LoadingSkeleton from '../components/ui/LoadingSkeleton.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import TicketStub from '../components/ui/TicketStub.vue'
 import { formatEventDate, formatPln } from '../utils/format'
@@ -27,8 +34,12 @@ const eventsById = ref<Record<number, Event>>({})
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 
-onMounted(async () => {
+onMounted(loadReservations)
+
+/** Fetches bookings and the event map; also the retry target so the Retry button never drifts. */
+async function loadReservations(): Promise<void> {
   loading.value = true
+  loadError.value = null
   try {
     const [loaded, events] = await Promise.all([fetchMyBookings(), loadEvents()])
     bookings.value = loaded
@@ -38,7 +49,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
 
 async function loadEvents(): Promise<Record<number, Event>> {
   try {
@@ -89,9 +100,12 @@ function messageOf(reason: unknown): string {
   <section class="my-reservations">
     <h2>My reservations</h2>
 
-    <p v-if="loading" class="loading">Loading reservations...</p>
-    <p v-else-if="loadError" class="error load-error" role="alert">{{ loadError }}</p>
-    <p v-else-if="bookings.length === 0" class="empty">You have no reservations yet.</p>
+    <LoadingSkeleton v-if="loading" class="list-loading" :lines="4" label="Loading reservations" />
+    <div v-else-if="loadError" class="load-error">
+      <Alert variant="danger">{{ loadError }}</Alert>
+      <BaseButton class="retry-button" variant="secondary" @click="loadReservations">Retry</BaseButton>
+    </div>
+    <EmptyState v-else-if="bookings.length === 0" class="empty" title="You have no reservations yet." />
 
     <ul v-else class="booking-list">
       <li v-for="booking in bookings" :key="booking.id" class="booking-row">
@@ -186,7 +200,13 @@ function messageOf(reason: unknown): string {
   margin-top: var(--space-s);
 }
 
-.error {
-  color: var(--color-danger);
+.load-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.retry-button {
+  align-self: flex-start;
 }
 </style>
