@@ -7,6 +7,13 @@ import indexHtml from '../index.html?raw'
 import faviconSvg from '../public/favicon.svg?raw'
 import { router } from './router'
 import { resetAuth } from './composables/useAuth'
+import {
+  declarationsBeyondInteractionCap,
+  declarationsWithDelay,
+  hasInstantChangeFallback,
+  reducedMotionBlocks,
+  stylesOf,
+} from './styles/reducedMotion'
 
 const ViewStub = { template: '<div class="view-stub" />' }
 
@@ -17,6 +24,14 @@ function mountShell() {
       stubs: { RouterView: ViewStub },
     },
   })
+}
+
+/** Vue ends a transition a frame or two after it starts; jsdom needs the frames to be waited for. */
+async function settled(): Promise<void> {
+  await flushPromises()
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+  await flushPromises()
 }
 
 /**
@@ -78,5 +93,32 @@ describe('app shell', () => {
     expect(wrapper.text()).toContain('Page not found')
     expect(wrapper.get('a.not-found-cta').attributes('href')).toBe('/')
     expect(document.title).toBe('Page not found · Ticket Booking')
+  })
+
+  it('transitions the incoming screen in one interaction-capped beat (#313, 12.1)', () => {
+    const styles = stylesOf(appSource)
+
+    expect(appSource).toMatch(/<Transition name="route-change">\s*<RouterView\s*\/>\s*<\/Transition>/u)
+    expect(declarationsBeyondInteractionCap(styles, 'transition')).toEqual([])
+    expect(declarationsWithDelay(styles)).toEqual([])
+    // Only the entering screen animates; the outgoing one leaves the flow, so screens never stack.
+    expect(styles).toMatch(/\.route-change-leave-active\s*\{[^}]*display:\s*none/u)
+    // Reduced motion takes the transition off and removes the frame it would have left behind (12.3).
+    expect(hasInstantChangeFallback(styles)).toBe(true)
+    expect(reducedMotionBlocks(styles)[0]).toMatch(/\.route-change-enter-from\s*\{[^}]*opacity:\s*1/u)
+  })
+
+  it('leaves only the new screen on stage when the route changes', async () => {
+    const wrapper = mount(App, { global: { plugins: [router] } })
+
+    await router.push('/this-path-does-not-exist')
+    await settled()
+    expect(wrapper.text()).toContain('Page not found')
+
+    await router.push('/')
+    await settled()
+
+    expect(wrapper.text()).not.toContain('Page not found')
+    expect(wrapper.findAll('main > *')).toHaveLength(1)
   })
 })

@@ -5,6 +5,12 @@
  * (`wide` for lists, seat maps and organizer tables, `narrow` for forms); the shell only centers
  * that column and pads it, it never caps the page at a fixed width again.
  *
+ * The one place the shell animates: the outgoing screen is swapped for the incoming one by a
+ * `<Transition>` (issue #313, 12.1 of #260), so opening an event from the list reads as a change
+ * instead of a hard cut. It is the shell's job precisely because it belongs to no screen - the route
+ * is already committed when the animation starts, so it never waits for anything and blocks no
+ * input (12.2), and `styles/tokens.css` turns it into an instant swap under reduced motion (12.3).
+ *
  * The template deliberately has no `id="app"`: `index.html` already mounts the app into
  * `<div id="app">`, and a second element with that id made the browser apply the shell padding twice.
  */
@@ -24,7 +30,9 @@ const layout = computed<'wide' | 'narrow'>(() => route.meta.layout ?? 'wide')
     <a class="skip-link" href="#main-content">Skip to content</a>
     <Header />
     <main id="main-content" class="app-content" :class="`app-content--${layout}`">
-      <RouterView />
+      <Transition name="route-change">
+        <RouterView />
+      </Transition>
     </main>
     <AppFooter />
   </div>
@@ -78,5 +86,40 @@ const layout = computed<'wide' | 'narrow'>(() => route.meta.layout ?? 'wide')
 
 .skip-link:focus-visible {
   transform: translateY(0);
+}
+
+/*
+ * Route change (12.1 of #260): the incoming screen rises into place in one `--motion-base` beat
+ * (200 ms, well inside the 300 ms cap) so opening an event from the list is explained rather than
+ * cut. Only the entering screen animates - the outgoing one leaves the flow at once, so two screens
+ * never stack and the page never grows mid-animation. The animation runs after the route is
+ * committed, the new screen is interactive from the first frame and nothing here delays a submit
+ * (12.2); there is no delay on the animation either.
+ */
+.route-change-enter-active {
+  transition:
+    opacity var(--motion-base) var(--easing-entrance),
+    transform var(--motion-base) var(--easing-entrance);
+}
+
+.route-change-enter-from {
+  opacity: 0;
+  transform: translateY(var(--space-xs));
+}
+
+.route-change-leave-active {
+  display: none;
+}
+
+/*
+ * Reduced motion (12.3): the global rule in `tokens.css` already removes the transition, which
+ * leaves one frame in the enter state - this one removes that frame too, so the new screen is
+ * simply there.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .route-change-enter-from {
+    opacity: 1;
+    transform: none;
+  }
 }
 </style>

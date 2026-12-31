@@ -2,8 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import CheckInView from './CheckInView.vue'
+import checkInViewSource from './CheckInView.vue?raw'
 import { router } from '../router'
 import { resetAuth } from '../composables/useAuth'
+import {
+  declarationsBeyondInteractionCap,
+  declarationsWithDelay,
+  hasInstantChangeFallback,
+  stylesOf,
+} from '../styles/reducedMotion'
 import type { OrganizerTicketList } from '../api/tickets'
 
 const TOKEN_KEY = 'auth.token'
@@ -435,6 +442,38 @@ describe('CheckInView', () => {
     expect(result.text()).toBe('Admitted: Ana Kowalska - A12')
     expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('check')
     expect(wrapper.get('.result-icon').find('svg').exists()).toBe(true)
+  })
+
+  it('replays the answer animation on the decorative icon and leaves the announced sentence alone (#313, 12.3)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: { status: 200, body: roster },
+      [`POST ${CHECK_IN_PATH}`]: [
+        {
+          status: 200,
+          body: { guestName: 'Ana Kowalska', seat: 'A12', checkedInAt: '2026-06-01T18:05:00' },
+        },
+        problem('Ticket Voided', 'ticket has been voided and can no longer be checked in', 409),
+      ],
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-4F7Q')
+
+    const admittedIcon = wrapper.get('.result-icon').element
+    expect(wrapper.get('.check-in-result').text()).toBe('Admitted: Ana Kowalska - A12')
+
+    await scanCode(wrapper, 'TKT-0002')
+
+    // One icon per answer, so the browser plays the entrance again instead of sitting on the
+    // finished one - and the sentence the live region announces is untouched by it.
+    expect(wrapper.get('.result-icon').element).not.toBe(admittedIcon)
+    expect(wrapper.get('.result-icon').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.check-in-result').text()).toBe('Ticket voided - no admission')
+
+    const styles = stylesOf(checkInViewSource)
+    expect(declarationsBeyondInteractionCap(styles, 'animation')).toEqual([])
+    expect(declarationsWithDelay(styles)).toEqual([])
+    expect(hasInstantChangeFallback(styles)).toBe(true)
   })
 
   it('answers an already used ticket with its own info icon and text, not colour only (#307)', async () => {

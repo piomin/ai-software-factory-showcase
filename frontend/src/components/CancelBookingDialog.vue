@@ -91,10 +91,11 @@ function messageOf(reason: unknown): string {
 </template>
 
 <style scoped>
+/* Token colours only (#313) - the old light-theme red and green were unreadable on the dark shell. */
 .cancel-booking-dialog {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-s);
 }
 
 .summary {
@@ -102,14 +103,14 @@ function messageOf(reason: unknown): string {
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .success {
-  color: #1b7f3a;
+  color: var(--color-success);
 }
 
 .dialog-actions button + button {
-  margin-left: 0.5rem;
+  margin-left: var(--space-xs);
 }
 </style>

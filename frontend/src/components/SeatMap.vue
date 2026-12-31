@@ -900,6 +900,34 @@ async function onReserve(): Promise<void> {
   color: var(--color-background);
 }
 
+/*
+ * Selection feedback (issue #313, 12.1 of #260): the seat pops once when it turns selected, so the
+ * click that added it is visible on the map and not only in the summary beside it. `--motion-fast`
+ * (120 ms) is a tick, not a wait: the animation is cosmetic, the button keeps taking the next click
+ * while it runs (nothing here sets `pointer-events`, a delay or a disabled state - 12.2) and
+ * deselecting is instant, because only the selected look animates in.
+ */
+.seat--selected {
+  animation: seat-selected var(--motion-fast) var(--easing-standard);
+}
+
+@keyframes seat-selected {
+  from {
+    transform: scale(0.7);
+  }
+
+  60% {
+    transform: scale(1.2);
+  }
+}
+
+/* Reduced motion (12.3): the seat is selected, full size, on the same frame it was clicked. */
+@media (prefers-reduced-motion: reduce) {
+  .seat--selected {
+    animation: none;
+  }
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;

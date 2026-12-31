@@ -171,8 +171,10 @@ describe('BookingSummary', () => {
       expect(open.get('.summary-panel').classes()).not.toContain('is-collapsed')
 
       // jsdom cannot apply media queries, so the collapse rule itself is asserted on the source.
+      // Named by its query: the component also carries a reduced-motion block (#313).
       const collapse =
-        sources['./BookingSummary.vue']?.match(/@media[^{]*\{[\s\S]*?\n\}/u)?.[0] ?? ''
+        sources['./BookingSummary.vue']?.match(/@media\s*\(max-width: 30rem\)\s*\{[\s\S]*?\n\}/u)?.[0] ??
+        ''
       expect(collapse).toContain('(max-width: 30rem)')
       expect(collapse).toMatch(/\.is-collapsed\s+\.booking-seats/u)
       expect(collapse).toMatch(/\.summary-empty/u)

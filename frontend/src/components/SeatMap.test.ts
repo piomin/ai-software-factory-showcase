@@ -7,6 +7,12 @@ import Alert from './ui/Alert.vue'
 import BookingSummary from './BookingSummary.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
 import { resetAuth } from '../composables/useAuth'
+import {
+  declarationsBeyondInteractionCap,
+  declarationsWithDelay,
+  hasInstantChangeFallback,
+  stylesOf,
+} from '../styles/reducedMotion'
 import type { Booking } from '../api/bookings'
 import type { Event } from '../api/events'
 import type { Seat, SeatMap as SeatMapDto, SeatSector } from '../api/seats'
@@ -1607,6 +1613,34 @@ describe('SeatMap', () => {
       expect(source).toMatch(/\.seat--sold[\s\S]{0,240}border-radius:\s*var\(--radius-full\)/u)
       expect(source).toMatch(/\.seat--selected[\s\S]{0,160}border-radius:\s*var\(--radius-full\)/u)
       expect(source).toMatch(/\.seat--held[\s\S]{0,240}border-style:\s*dashed/u)
+    })
+
+    it('pops a seat once when it is chosen, in a token beat that reduced motion switches off (#313)', async () => {
+      const source = seatMapSources['./SeatMap.vue'] ?? ''
+      const styles = stylesOf(source)
+
+      // One pop, timed by a token, capped, undelayed, and answered by an immediate change (12.3).
+      const selected = styles.match(/\.seat--selected \{[\s\S]*?\n\}/u)?.[0] ?? ''
+      expect(selected).toContain('animation: seat-selected var(--motion-fast)')
+      expect(declarationsBeyondInteractionCap(styles, 'animation')).toEqual([])
+      expect(declarationsWithDelay(styles)).toEqual([])
+      expect(hasInstantChangeFallback(styles)).toBe(true)
+      // The legend swatch borrows the selected look but never pops with the seats.
+      expect(styles).not.toMatch(/\.legend-symbol--selected[^{]*\{[^}]*animation:/u)
+
+      // The pop rides the class that marks the chosen seat, and only that one.
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const seat = wrapper.findAll('.seat--free')[0]
+      expect(seat?.classes()).not.toContain('seat--selected')
+      await seat?.trigger('click')
+      await nextTick()
+      expect(seat?.classes()).toContain('seat--selected')
+      expect(wrapper.findAll('.seat--selected')).toHaveLength(1)
     })
   })
 })

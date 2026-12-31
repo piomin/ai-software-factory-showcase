@@ -127,8 +127,29 @@ function textOrNull(value: string | null | undefined): string | null {
   gap: var(--space-l);
 }
 
+/*
+ * Motion explains the decision (issue #313, 12.1 of #260): the poster settles into place in one
+ * `--motion-base` beat while the shell brings the whole screen in, so arriving here from the list
+ * reads as opening the event. The poster is the only thing that moves, it never hides an action
+ * behind the animation and it adds no delay before one (12.2).
+ */
 .event-hero {
+  animation: event-hero-in var(--motion-base) var(--easing-entrance);
   width: min(100%, var(--space-3xl) * 2.5);
+}
+
+@keyframes event-hero-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Reduced motion (12.3): the poster is shown at full size, immediately. */
+@media (prefers-reduced-motion: reduce) {
+  .event-hero {
+    animation: none;
+  }
 }
 
 .event-name {
