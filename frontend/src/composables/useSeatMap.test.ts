@@ -5,7 +5,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createBookingWithSeats } from '../api/bookings'
 import { fetchSeatMap } from '../api/seats'
 import type { Seat, SeatMap as SeatMapDto } from '../api/seats'
-import { MAX_SEATS, SEAT_LIMIT_MESSAGE, useSeatMap } from './useSeatMap'
+import {
+  MAX_SEATS,
+  SEAT_LIMIT_MESSAGE,
+  resolveSeatFocus,
+  useSeatMap,
+  type SeatRowLayout,
+} from './useSeatMap'
 
 vi.mock('../api/seats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/seats')>()),
@@ -115,5 +121,65 @@ describe('useSeatMap', () => {
     await map.reserve()
 
     expect(createBookingWithSeats).toHaveBeenCalledWith(7, '', [101])
+  })
+})
+
+function seatOn(row: string, number: number, status: Seat['status'] = 'FREE'): Seat {
+  return { id: number * 10 + (row.charCodeAt(0) % 7), sectorId: 1, sectorName: 'Standard', row, number, status, price: 50 }
+}
+
+describe('resolveSeatFocus', () => {
+  const a1 = seatOn('A', 1)
+  const a2 = seatOn('A', 2)
+  const a3 = seatOn('A', 3)
+  const bHeld = seatOn('B', 4, 'HELD')
+  const bSold = seatOn('B', 5, 'SOLD')
+  const b6 = seatOn('B', 6)
+  const rows: SeatRowLayout[] = [
+    { row: 'A', seats: [a1, a2, a3] },
+    { row: 'B', seats: [bHeld, bSold, b6] },
+  ]
+
+  it('moves to the previous/next existing free seat, skipping held and sold gaps', () => {
+    expect(resolveSeatFocus(rows, a2, 'ArrowRight')).toBe(a3)
+    expect(resolveSeatFocus(rows, a3, 'ArrowLeft')).toBe(a2)
+    const gapFirst = seatOn('D', 1)
+    const gapLast = seatOn('D', 4)
+    const gapRows: SeatRowLayout[] = [
+      { row: 'D', seats: [gapFirst, seatOn('D', 2, 'HELD'), seatOn('D', 3, 'SOLD'), gapLast] },
+    ]
+    expect(resolveSeatFocus(gapRows, gapFirst, 'ArrowRight')).toBe(gapLast)
+    expect(resolveSeatFocus(gapRows, gapLast, 'ArrowLeft')).toBe(gapFirst)
+  })
+
+  it('returns no target at the row edges so focus stays on the first/last seat', () => {
+    expect(resolveSeatFocus(rows, a1, 'ArrowLeft')).toBeNull()
+    expect(resolveSeatFocus(rows, b6, 'ArrowRight')).toBeNull()
+    expect(resolveSeatFocus(rows, b6, 'ArrowLeft')).toBeNull()
+  })
+
+  it('moves vertically to the existing free seat with the closest number of the adjacent row', () => {
+    expect(resolveSeatFocus(rows, a2, 'ArrowDown')).toBe(b6)
+    expect(resolveSeatFocus(rows, b6, 'ArrowUp')).toBe(a3)
+  })
+
+  it('ignores missing rows and rows without a free seat', () => {
+    expect(resolveSeatFocus(rows, a1, 'ArrowUp')).toBeNull()
+    expect(resolveSeatFocus(rows, b6, 'ArrowDown')).toBeNull()
+    const soldOutRow: SeatRowLayout[] = [{ row: 'C', seats: [seatOn('C', 1, 'SOLD')] }]
+    expect(resolveSeatFocus(soldOutRow, seatOn('C', 1, 'SOLD'), 'ArrowDown')).toBeNull()
+  })
+
+  it('jumps to the first/last free seat of the row with Home/End', () => {
+    expect(resolveSeatFocus(rows, a2, 'Home')).toBe(a1)
+    expect(resolveSeatFocus(rows, a2, 'End')).toBe(a3)
+    expect(resolveSeatFocus(rows, bSold, 'Home')).toBe(b6)
+    expect(resolveSeatFocus(rows, bSold, 'End')).toBe(b6)
+  })
+
+  it('returns no target for a seat that is not part of the given rows', () => {
+    const stranger = seatOn('Z', 1)
+    expect(resolveSeatFocus(rows, stranger, 'ArrowRight')).toBeNull()
+    expect(resolveSeatFocus(rows, stranger, 'Home')).toBeNull()
   })
 })
