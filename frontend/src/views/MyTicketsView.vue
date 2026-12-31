@@ -20,9 +20,9 @@ import {
   UNAVAILABLE_MESSAGE,
   type BookingTicket,
   type TicketEvent,
-  type TicketStatus,
 } from '../api/tickets'
 import TicketQr from '../components/TicketQr.vue'
+import { formatTicketStatus } from '../utils/format'
 
 import '../assets/print.css'
 
@@ -47,15 +47,9 @@ onMounted(async () => {
   }
 })
 
-/** Status labels are text, not colour only (4.2). */
-const STATUS_LABELS: Record<TicketStatus, string> = {
-  VALID: 'Valid',
-  USED: 'Used',
-  VOID: 'Void',
-}
-
-function statusLabel(status: TicketStatus): string {
-  return STATUS_LABELS[status]
+/** Status labels are text, not colour only (4.2); they come from the shared formatters (#263). */
+function statusLabel(status: string): string {
+  return formatTicketStatus(status)
 }
 
 /** Event day plus wall-clock start; either part may be null on the contract, never both guessed. */
