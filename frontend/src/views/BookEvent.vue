@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /**
- * Reservation screen (req 3.2, 6.6): shows the event being booked and asks for a ticket count between
- * 1 and 10 through a stepper - minus and plus buttons around the number field, disabled at the bounds -
- * and shows the price total before the customer confirms. The count is clamped to 1-10 on every step,
- * so the field can never carry an amount the booking endpoint would reject. The owner is never typed
- * in - the gateway derives it from the Bearer token - so a 401 from the booking call is handled by the
- * global handler that sends the user to the login screen with this page as redirect target (6.5).
+ * Reservation screen (req 3.2, 6.6, #319): "Book without choosing seats" - shows the event being
+ * booked and asks for a ticket count through a stepper (minus and plus buttons around a typeable
+ * number field, disabled at the bounds) and shows the running total before the customer confirms.
+ * The count is clamped to 1-10 and never above the event's remaining availability; when the clamp
+ * comes from availability the reason is named ("Only 3 tickets left"), and at zero tickets left the
+ * confirm button is disabled with that reason visible. The owner is never typed in - the gateway
+ * derives it from the Bearer token - so a 401 from the booking call is handled by the global handler
+ * that sends the user to the login screen with this page as redirect target (6.5). A link points at
+ * the seat map for customers who want to pick their own seats.
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -43,15 +46,31 @@ const typedCount = computed<number | null>(() => {
   return raw !== '' && Number.isInteger(value) ? value : null
 })
 
+/** The highest count the stepper may produce: the 1-10 cap or the remaining availability, whichever is smaller. */
+const ticketLimit = computed(() =>
+  event.value === null ? MAX_TICKETS : Math.max(0, Math.min(MAX_TICKETS, event.value.availableTickets)),
+)
+
+/** Why the count is capped below the 10-ticket maximum, or `null` while availability is not the limit (#319). */
+const availabilityReason = computed<string | null>(() => {
+  if (event.value === null || event.value.availableTickets >= MAX_TICKETS) {
+    return null
+  }
+  const left = Math.max(0, event.value.availableTickets)
+  return left === 0 ? 'This event is sold out' : `Only ${left} ticket${left === 1 ? '' : 's'} left`
+})
+
+const soldOut = computed(() => event.value !== null && event.value.availableTickets <= 0)
+
 /** Where the stepper stands: an unusable field is treated as the smallest allowed count. */
 const stepperCount = computed(() => typedCount.value ?? MIN_TICKETS)
 const canDecrease = computed(() => stepperCount.value > MIN_TICKETS)
-const canIncrease = computed(() => stepperCount.value < MAX_TICKETS)
+const canIncrease = computed(() => stepperCount.value < ticketLimit.value)
 
 /** Price to expect before confirming; only for a count the endpoint would accept. */
 const formTotal = computed<number | null>(() => {
   const count = typedCount.value
-  if (event.value === null || count === null || count < MIN_TICKETS || count > MAX_TICKETS) {
+  if (event.value === null || count === null || count < MIN_TICKETS || count > ticketLimit.value) {
     return null
   }
   return event.value.price * count
@@ -59,8 +78,11 @@ const formTotal = computed<number | null>(() => {
 
 function step(delta: number): void {
   const next = typedCount.value === null ? MIN_TICKETS : stepperCount.value + delta
-  tickets.value = String(Math.min(MAX_TICKETS, Math.max(MIN_TICKETS, next)))
-  ticketsError.value = null
+  const clamped = Math.max(MIN_TICKETS, Math.min(ticketLimit.value, next))
+  tickets.value = String(clamped)
+  // When the clamp came from availability rather than the 1-10 range, name why (#319).
+  ticketsError.value =
+    next > ticketLimit.value && ticketLimit.value < MAX_TICKETS ? availabilityReason.value : null
 }
 
 onMounted(async () => {
@@ -80,6 +102,10 @@ async function onSubmit(): Promise<void> {
   const count = Number(tickets.value)
   if (!Number.isInteger(count) || count < MIN_TICKETS || count > MAX_TICKETS) {
     ticketsError.value = `Choose between ${MIN_TICKETS} and ${MAX_TICKETS} tickets`
+    return
+  }
+  if (count > ticketLimit.value) {
+    ticketsError.value = availabilityReason.value ?? `Choose between ${MIN_TICKETS} and ${MAX_TICKETS} tickets`
     return
   }
   submitting.value = true
@@ -103,7 +129,11 @@ function messageOf(reason: unknown, unavailable: string): string {
 
 <template>
   <section class="book-event">
-    <h2>Book tickets</h2>
+    <h2>Book without choosing seats</h2>
+    <p class="mode-switch">
+      Want your own seats instead?
+      <RouterLink class="seat-map-link" :to="`/events/${eventId}/seats`">Choose seats</RouterLink>
+    </p>
 
     <p v-if="loading" class="loading">Loading event...</p>
     <p v-else-if="loadError" class="error load-error">{{ loadError }}</p>
@@ -141,7 +171,7 @@ function messageOf(reason: unknown, unavailable: string): string {
             name="tickets"
             type="number"
             :min="MIN_TICKETS"
-            :max="MAX_TICKETS"
+            :max="ticketLimit"
             inputmode="numeric"
           />
           <BaseButton
@@ -155,9 +185,10 @@ function messageOf(reason: unknown, unavailable: string): string {
           </BaseButton>
         </div>
         <p v-if="ticketsError" class="error tickets-error">{{ ticketsError }}</p>
+        <p v-else-if="availabilityReason !== null" class="availability-reason">{{ availabilityReason }}</p>
         <p v-if="formTotal !== null" class="form-total tabular-figures">Total: {{ formatPln(formTotal) }}</p>
         <p v-if="submitError" class="error submit-error" role="alert">{{ submitError }}</p>
-        <button type="submit" class="confirm" :disabled="submitting">Book</button>
+        <button type="submit" class="confirm" :disabled="submitting || soldOut">Book</button>
       </form>
     </template>
   </section>
@@ -218,6 +249,16 @@ function messageOf(reason: unknown, unavailable: string): string {
   color: var(--color-text);
   font-weight: 600;
   margin: 0;
+}
+
+/* #319: why the stepper stops below 10 (or at sold out) reads next to the count, not as an error. */
+.availability-reason {
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.mode-switch {
+  color: var(--color-text-muted);
 }
 
 .error {

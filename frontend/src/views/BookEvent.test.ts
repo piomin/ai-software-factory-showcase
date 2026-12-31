@@ -369,4 +369,112 @@ describe('BookEvent', () => {
       expect(wrapper.text()).not.toContain('Reservation placed')
     })
   })
+
+  describe('availability clamp, flow name and cross-link (issue #319)', () => {
+    async function mountWithAvailability(overrides: Partial<Event> = {}) {
+      await signInAtBookEvent()
+      mockEndpoints({ [`GET ${EVENT_PATH}`]: { status: 200, body: { ...event, ...overrides } } })
+      const wrapper = mountBookEvent()
+      await flushPromises()
+      return wrapper
+    }
+
+    it('renames the flow and links to the seat map', async () => {
+      const wrapper = await mountWithAvailability()
+
+      expect(wrapper.get('h2').text()).toBe('Book without choosing seats')
+      const link = wrapper.get('.seat-map-link')
+      expect(link.text()).toBe('Choose seats')
+      expect(link.attributes('href')).toBe('/events/7/seats')
+    })
+
+    it('caps the plus button at the remaining availability and names the reason', async () => {
+      const wrapper = await mountWithAvailability({ availableTickets: 3 })
+
+      await wrapper.get('button.step-increase').trigger('click')
+      await wrapper.get('button.step-increase').trigger('click')
+      await flushPromises()
+
+      expect(ticketValue(wrapper)).toBe('3')
+      expect(wrapper.get('button.step-increase').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('.availability-reason').text()).toBe('Only 3 tickets left')
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 389,97 z\u0142')
+    })
+
+    it('steps a typed over-count down to the availability cap and says why', async () => {
+      const wrapper = await mountWithAvailability({ availableTickets: 3 })
+
+      await wrapper.get('#tickets').setValue('9')
+      await wrapper.get('button.step-decrease').trigger('click')
+      await flushPromises()
+
+      expect(ticketValue(wrapper)).toBe('3')
+      expect(wrapper.get('.tickets-error').text()).toBe('Only 3 tickets left')
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 389,97 z\u0142')
+    })
+
+    it('refuses a typed count above availability and states the reason instead of the range', async () => {
+      const wrapper = await mountWithAvailability({ availableTickets: 3 })
+      const replace = stubRouterReplace()
+      vi.mocked(globalThis.fetch).mockClear()
+
+      await wrapper.get('#tickets').setValue('5')
+      await wrapper.get('form.booking-form').trigger('submit')
+      await flushPromises()
+
+      expect(wrapper.get('.tickets-error').text()).toBe('Only 3 tickets left')
+      expect(wrapper.find('.form-total').exists()).toBe(false)
+      expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('updates the total with every change as count x price', async () => {
+      const wrapper = await mountWithAvailability({ availableTickets: 6 })
+
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 129,99 z\u0142')
+
+      await wrapper.get('button.step-increase').trigger('click')
+      await wrapper.get('button.step-increase').trigger('click')
+      await flushPromises()
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 389,97 z\u0142')
+
+      await wrapper.get('#tickets').setValue('6')
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 779,94 z\u0142')
+
+      await wrapper.get('button.step-decrease').trigger('click')
+      await flushPromises()
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 649,95 z\u0142')
+    })
+
+    it('refuses a typed 0 with the range message and no booking call', async () => {
+      const wrapper = await mountWithAvailability()
+      const replace = stubRouterReplace()
+      vi.mocked(globalThis.fetch).mockClear()
+
+      await wrapper.get('#tickets').setValue('0')
+      await wrapper.get('form.booking-form').trigger('submit')
+      await flushPromises()
+
+      expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
+      expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('disables the confirm button with a visible reason when the event is sold out', async () => {
+      const wrapper = await mountWithAvailability({ availableTickets: 0 })
+      const replace = stubRouterReplace()
+
+      expect(wrapper.get('button.confirm').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('.availability-reason').text()).toBe('This event is sold out')
+      expect(wrapper.find('.form-total').exists()).toBe(false)
+      expect(wrapper.get('button.step-increase').attributes('disabled')).toBeDefined()
+
+      vi.mocked(globalThis.fetch).mockClear()
+      await wrapper.get('form.booking-form').trigger('submit')
+      await flushPromises()
+
+      expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+    })
+  })
 })
