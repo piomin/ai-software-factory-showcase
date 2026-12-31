@@ -15,6 +15,11 @@ export const MAX_SEATS = 10
 /** Shown when an (MAX_SEATS+1)-th seat is clicked; the selection then stays at MAX_SEATS (1.4). */
 export const SEAT_LIMIT_MESSAGE = 'You can select up to 10 seats'
 
+/** Label of the reserve button while it is clickable (4.6). */
+export const RESERVE_LABEL = 'Reserve seats'
+/** Label of the reserve button while the reservation request is in flight (4.6/8.3). */
+export const RESERVE_BUSY_LABEL = 'Reserving...'
+
 /** Shown for 5xx, unparseable bodies and network failures while reading the map (N3). */
 export const SEAT_MAP_UNAVAILABLE = 'The seat map is temporarily unavailable, please try again later'
 /** Shown for 5xx, unparseable bodies and network failures while reserving (N3). */
@@ -94,6 +99,12 @@ export function useSeatMap(eventId: number) {
     return ''
   })
 
+  /**
+   * Label of the reserve button: {@link RESERVE_BUSY_LABEL} while the reservation request is in flight
+   * so the customer sees that the click registered, {@link RESERVE_LABEL} otherwise (4.6).
+   */
+  const reserveButtonLabel = computed(() => (reserving.value ? RESERVE_BUSY_LABEL : RESERVE_LABEL))
+
   async function load(): Promise<void> {
     const refresh = mapRendered.value
     if (refresh) {
@@ -134,9 +145,13 @@ export function useSeatMap(eventId: number) {
   /**
    * Toggles a seat but only when it is free; held and sold seats are inert (6.3). An addition that
    * would exceed MAX_SEATS is refused and {@link SEAT_LIMIT_MESSAGE} lands in {@link limitWarning}
-   * until the next accepted toggle (1.4).
+   * until the next accepted toggle (1.4). While a reservation is in flight every toggle is ignored so
+   * the payload of the running request cannot change underneath it (4.6/8.3).
    */
   function toggleSeat(seat: Seat): void {
+    if (reserving.value) {
+      return
+    }
     if (seat.status !== 'FREE') {
       return
     }
@@ -155,8 +170,14 @@ export function useSeatMap(eventId: number) {
     prunedSeats.value = []
   }
 
-  /** Empties the selection from the summary's "Clear all" action (2.x). */
+  /**
+   * Empties the selection from the summary's "Clear all" action (2.x); ignored while a reservation
+   * is in flight so the running payload stays intact (4.6/8.3).
+   */
   function clearSelection(): void {
+    if (reserving.value) {
+      return
+    }
     selectedIds.value = []
     limitWarning.value = null
     prunedSeats.value = []
@@ -180,8 +201,15 @@ export function useSeatMap(eventId: number) {
     selectedIds.value = selectedIds.value.filter((id) => !dropped.includes(id))
   }
 
-  /** Places the booking; the customer name is not collected client-side anymore (N1). */
+  /**
+   * Places the booking; the customer name is not collected client-side anymore (N1). A call made
+   * while one is already in flight is refused outright - the guard lives here as well as on the
+   * button, so a repeated click reaches neither the API nor the reset of the conflict state (4.6/8.3).
+   */
   async function reserve(): Promise<Booking | null> {
+    if (reserving.value) {
+      return null
+    }
     reserveError.value = null
     unavailableSeats.value = []
     prunedSeats.value = []
@@ -223,6 +251,7 @@ export function useSeatMap(eventId: number) {
     total,
     canReserve,
     reserveDisabledReason,
+    reserveButtonLabel,
     limitWarning,
     reserving,
     reserveError,

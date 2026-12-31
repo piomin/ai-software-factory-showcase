@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
-import { ApiError, createBookingWithSeats } from '../api/bookings'
+import { ApiError, createBookingWithSeats, type Booking } from '../api/bookings'
 import { fetchSeatMap } from '../api/seats'
 import type { Seat, SeatMap as SeatMapDto } from '../api/seats'
 import {
   BOOKING_UNAVAILABLE,
   MAX_SEATS,
+  RESERVE_BUSY_LABEL,
+  RESERVE_LABEL,
   SEAT_LIMIT_MESSAGE,
   SEAT_MAP_UNAVAILABLE,
   resolveSeatFocus,
@@ -257,6 +259,95 @@ describe('useSeatMap', () => {
     expect(map.selectedIds.value).toEqual([101, 102])
     expect(map.prunedSeats.value).toHaveLength(0)
     expect(fetchSeatMap).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores toggles and clear-all and refuses a second reserve while a reservation is in flight, then restores them', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+
+    let settleBooking!: (booking: Booking) => void
+    const pending = new Promise<Booking>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(createBookingWithSeats).mockReturnValue(pending)
+
+    const first = map.reserve()
+    await nextTick()
+
+    expect(map.reserving.value).toBe(true)
+    expect(createBookingWithSeats).toHaveBeenCalledTimes(1)
+
+    await map.reserve()
+    expect(createBookingWithSeats).toHaveBeenCalledTimes(1)
+
+    map.toggleSeat(map.seats.value[2])
+    map.clearSelection()
+    expect(map.selectedIds.value).toEqual([101, 102])
+
+    settleBooking({ id: 42 } as Booking)
+    await first
+    await flushPromises()
+
+    expect(map.reserving.value).toBe(false)
+    expect(map.created.value?.id).toBe(42)
+
+    map.toggleSeat(map.seats.value[2])
+    expect(map.selectedIds.value).toContain(103)
+    map.clearSelection()
+    expect(map.selectedIds.value).toHaveLength(0)
+  })
+
+  it('re-enables selection edits once a failed reservation settles', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+    vi.mocked(createBookingWithSeats).mockRejectedValue(new Error('booking-service is down'))
+
+    await map.reserve()
+
+    expect(map.reserving.value).toBe(false)
+    map.toggleSeat(map.seats.value[2])
+    expect(map.selectedIds.value).toEqual([101, 102, 103])
+    map.clearSelection()
+    expect(map.selectedIds.value).toHaveLength(0)
+  })
+
+  it('locks the composable while reserving: one API call for two calls, the busy label and no selection change', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    expect(map.reserveButtonLabel.value).toBe(RESERVE_LABEL)
+
+    let settleBooking!: (booking: Awaited<ReturnType<typeof createBookingWithSeats>>) => void
+    const pending = new Promise<Awaited<ReturnType<typeof createBookingWithSeats>>>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(createBookingWithSeats).mockReturnValue(pending)
+
+    const first = map.reserve()
+    await nextTick()
+    const second = map.reserve()
+    await nextTick()
+
+    expect(map.reserving.value).toBe(true)
+    expect(map.reserveButtonLabel.value).toBe(RESERVE_BUSY_LABEL)
+
+    map.toggleSeat(map.seats.value[1])
+    map.clearSelection()
+    expect(map.selectedIds.value).toEqual([101])
+    expect(map.canReserve.value).toBe(true)
+
+    settleBooking({ id: 42 } as Awaited<ReturnType<typeof createBookingWithSeats>>)
+    await Promise.all([first, second])
+
+    expect(createBookingWithSeats).toHaveBeenCalledTimes(1)
+    expect(createBookingWithSeats).toHaveBeenCalledWith(7, '', [101])
+    expect(map.reserving.value).toBe(false)
+    expect(map.reserveButtonLabel.value).toBe(RESERVE_LABEL)
+
+    map.toggleSeat(map.seats.value[1])
+    map.clearSelection()
+    expect(map.selectedIds.value).toEqual([])
   })
 })
 

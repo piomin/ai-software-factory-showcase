@@ -138,6 +138,30 @@ function callsTo(method: string, path: string): number {
     .mock.calls.filter(([input, init]) => String(input) === path && (init?.method ?? 'GET').toUpperCase() === method).length
 }
 
+/**
+ * Stubs the endpoints like {@link mockEndpoints} but keeps the `POST /api/bookings` response pending
+ * until the returned settle function hands it over, so a test can observe the in-flight state (4.6/8.3).
+ */
+function mockEndpointsWithPendingBooking(replies: Record<string, Reply>): (reply: Reply) => void {
+  let settleBooking!: (reply: Reply) => void
+  const bookingReply = new Promise<Reply>((resolve) => {
+    settleBooking = resolve
+  })
+  const endpoints: Record<string, Reply> = {
+    [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent() },
+    ...replies,
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+    const reply =
+      key === `POST ${BOOKINGS_PATH}`
+        ? await bookingReply
+        : (endpoints[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } })
+    return asResponse(reply.status, reply.body)
+  })
+  return (reply: Reply) => settleBooking(reply)
+}
+
 async function signInAtSeatMap(): Promise<void> {
   sessionStorage.clear()
   sessionStorage.setItem(TOKEN_KEY, 'jwt-signed-in')
@@ -500,6 +524,42 @@ describe('SeatMap', () => {
     expect(wrapper.find('.confirmation').exists()).toBe(true)
   })
 
+  it('negative: restores the plain label, the enabled button and seat editing when the pending booking fails', async () => {
+    await signInAtSeatMap()
+    const settleBooking = mockEndpointsWithPendingBooking({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await nextTick()
+    expect(wrapper.get('button.reserve').text()).toBe('Reserving...')
+
+    await wrapper.get('.selected-seat button.remove-seat').trigger('click')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+
+    settleBooking({ status: 503, body: undefined })
+    await flushPromises()
+
+    const reserveButton = () => wrapper.get('button.reserve')
+    expect(reserveButton().text()).toBe('Reserve seats')
+    expect(reserveButton().attributes('disabled')).toBeUndefined()
+    expect(reserveButton().attributes('aria-busy')).toBeUndefined()
+    expect(wrapper.get('.reserve-error').text()).toBe('Booking is temporarily unavailable, please try again later')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+
+    await free[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+    expect(normalize(wrapper.get('.total').text())).toContain('100,00 zł')
+  })
+
   it('names a selected seat that became SOLD when a reload prunes the selection', async () => {
     await signInAtSeatMap()
     mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
@@ -808,6 +868,135 @@ describe('SeatMap', () => {
 
     expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(2)
     expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+  })
+
+  it('shows the busy text and marks the button busy while the booking request is in flight', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    let settleBooking!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const path = String(input)
+      if (method === 'POST' && path === BOOKINGS_PATH) {
+        return pending
+      }
+      if (method === 'GET' && path === BOOKING_PATH) {
+        return asResponse(200, seatBooking)
+      }
+      return asResponse(200, seatMap())
+    })
+
+    await wrapper.get('button.reserve').trigger('click')
+    await nextTick()
+
+    const reserveButton = wrapper.get('button.reserve')
+    expect(reserveButton.text()).toBe('Reserving...')
+    expect(reserveButton.attributes('disabled')).toBeDefined()
+    expect(reserveButton.attributes('aria-busy')).toBe('true')
+
+    settleBooking(asResponse(201, seatBooking))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('.confirmation').exists()).toBe(true)
+  })
+
+  it('sends exactly one booking request even when the reserve button is clicked twice', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.findAll('.seat--free')[0]?.trigger('click')
+    await flushPromises()
+
+    let settleBooking!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const path = String(input)
+      if (method === 'POST' && path === BOOKINGS_PATH) {
+        return pending
+      }
+      if (method === 'GET' && path === BOOKING_PATH) {
+        return asResponse(200, seatBooking)
+      }
+      return asResponse(200, seatMap())
+    })
+    vi.mocked(globalThis.fetch).mockClear()
+
+    await wrapper.get('button.reserve').trigger('click')
+    await wrapper.get('button.reserve').trigger('click')
+
+    expect(callsTo('POST', BOOKINGS_PATH)).toBe(1)
+
+    settleBooking(asResponse(201, seatBooking))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('.confirmation').exists()).toBe(true)
+  })
+
+  it('ignores seat clicks and Clear all while the reservation is in flight', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+    const totalBefore = normalize(wrapper.get('.total').text())
+
+    let settleBooking!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const path = String(input)
+      if (method === 'POST' && path === BOOKINGS_PATH) {
+        return pending
+      }
+      if (method === 'GET' && path === BOOKING_PATH) {
+        return asResponse(200, seatBooking)
+      }
+      return asResponse(200, seatMap())
+    })
+
+    await wrapper.get('button.reserve').trigger('click')
+    await nextTick()
+    expect(wrapper.get('button.reserve').text()).toBe('Reserving...')
+
+    await wrapper.findAll('.seat--free')[2]?.trigger('click')
+    await wrapper.get('button.clear-all').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+    expect(normalize(wrapper.get('.total').text())).toBe(totalBefore)
+
+    settleBooking(asResponse(201, seatBooking))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('.confirmation').exists()).toBe(true)
   })
 
   it('renders a legend explaining free, selected, held and sold', async () => {
