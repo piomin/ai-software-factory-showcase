@@ -5,12 +5,30 @@ import SeatMap from './SeatMap.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import type { Booking } from '../api/bookings'
+import type { Event } from '../api/events'
 import type { Seat, SeatMap as SeatMapDto, SeatSector } from '../api/seats'
 
 const TOKEN_KEY = 'auth.token'
+const EVENT_PATH = '/api/events/7'
 const SEATS_PATH = '/api/events/7/seats'
 const BOOKINGS_PATH = '/api/bookings'
 const BOOKING_PATH = '/api/bookings/42'
+
+/** Bookable event every test gets by default; individual tests override what they assert on. */
+function publishedEvent(overrides: Partial<Event> = {}): Event {
+  return {
+    id: 7,
+    name: 'Jazz in the Park',
+    venue: 'Old Town Hall',
+    city: 'Warsaw',
+    description: 'An evening of jazz',
+    date: '2025-06-15',
+    status: 'PUBLISHED',
+    availableTickets: 40,
+    price: 50,
+    ...overrides,
+  }
+}
 
 const sectors: SeatSector[] = [
   { id: 1, name: 'Standard', price: 50 },
@@ -87,9 +105,13 @@ function asResponse(status: number, body?: unknown): Response {
 
 /** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. */
 function mockEndpoints(replies: Record<string, Reply>): void {
+  const endpoints: Record<string, Reply> = {
+    [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent() },
+    ...replies,
+  }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
-    const reply = replies[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
+    const reply = endpoints[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
     return asResponse(reply.status, reply.body)
   })
 }
@@ -570,5 +592,94 @@ describe('SeatMap', () => {
 
     expect(normalize(region.text())).toContain('Removed')
     expect(normalize(region.text())).toContain('Seat 1')
+  })
+
+  it('shows the event name, formatted date and venue with a link back to the event list', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent({ name: 'Symphony Under Stars' }) },
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const header = wrapper.get('.event-header')
+    expect(header.get('.event-name').text()).toBe('Symphony Under Stars')
+    expect(header.get('.event-date').text()).toBe('Sun, 15 June 2025')
+    expect(header.get('.event-venue').text()).toBe('Old Town Hall')
+    expect(wrapper.get('.back-link').attributes('href')).toBe('/')
+  })
+
+  it('blocks a finished event with a message, disabled seats and no reserve action', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent({ status: 'FINISHED', availableTickets: 0 }) },
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.event-not-bookable').text()).toBe('This event is finished')
+    expect(wrapper.find('button.reserve').exists()).toBe(false)
+
+    const first = wrapper.findAll('.seat--free')[0]
+    expect(first?.attributes('disabled')).toBeDefined()
+    await first?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(first?.attributes('aria-pressed')).toBe('false')
+  })
+
+  it('shows a sold out message and ignores seat clicks when no tickets are left', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent({ availableTickets: 0 }) },
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.event-not-bookable').text()).toBe('This event is sold out')
+    expect(wrapper.find('button.reserve').exists()).toBe(false)
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(wrapper.findAll('.seat--free').every((seat) => seat.attributes('disabled') !== undefined)).toBe(true)
+  })
+
+  it('shows an error with retry when the event cannot be loaded and keeps the map usable', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 404, body: { title: 'Not Found', detail: 'Event not found', status: 404 } },
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.event-error').text()).toContain('Event not found')
+    expect(wrapper.find('button.event-retry').exists()).toBe(true)
+    expect(wrapper.findAll('.sector')).toHaveLength(2)
+
+    const first = wrapper.findAll('.seat--free')[0]
+    await first?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: publishedEvent() },
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+    })
+    await wrapper.get('button.event-retry').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.event-error').exists()).toBe(false)
+    expect(wrapper.get('.event-name').text()).toBe('Jazz in the Park')
   })
 })
