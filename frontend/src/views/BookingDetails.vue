@@ -11,6 +11,10 @@
  * payment endpoint and keeps itself after a DECLINED answer so another card can be tried, the
  * remaining payment window ticks down from the UTC expiry (Assumption 7 - see `utils/utcTime`), and
  * cancelling always goes through an explicit confirmation dialog first.
+ *
+ * The screen is drawn as a paper ticket (req 7.2 of #260): a `TicketStub` with an `EventPoster`
+ * thumbnail, dates and status only through the shared #263 formatters, and a countdown that is
+ * prominent on the coupon and switches to an emphasised style once under two minutes are left.
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -26,7 +30,10 @@ import {
 } from '../api/bookings'
 import { fetchEvent } from '../api/events'
 import CancelBookingDialog from '../components/CancelBookingDialog.vue'
-import { formatPln } from '../utils/formatPrice'
+import EventPoster from '../components/ui/EventPoster.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import TicketStub from '../components/ui/TicketStub.vue'
+import { formatEventDate, formatPln, formatTimeOfDay, MISSING_TEXT } from '../utils/format'
 import { formatCountdown, parseUtcDateTime, remainingMs } from '../utils/utcTime'
 
 const NOT_FOUND_MESSAGE = 'We couldn\'t find that reservation'
@@ -35,6 +42,8 @@ const DETAILS_UNAVAILABLE = 'Reservation details are temporarily unavailable, pl
 const DECLINED_MESSAGE = 'The card was declined, please try another card'
 const EXPIRED_MESSAGE = 'Payment window expired'
 const COUNTDOWN_TICK_MS = 1000
+/** Below this much time left the countdown switches to its emphasised style (req 7.2). */
+const URGENT_WINDOW_MS = 2 * 60 * 1000
 
 const route = useRoute()
 const bookingId = Number(route.params.id)
@@ -78,6 +87,31 @@ const countdown = computed<string | null>(() => {
   const left = remainingMs(expiry, nowEpochMs.value)
   return left <= 0 ? EXPIRED_MESSAGE : `${formatCountdown(left)} left`
 })
+
+/** True while a live payment window is down to its last two minutes (req 7.2). */
+const countdownUrgent = computed(() => {
+  const expiry = expiryEpochMs.value
+  if (expiry === null) {
+    return false
+  }
+  const left = remainingMs(expiry, nowEpochMs.value)
+  return left > 0 && left <= URGENT_WINDOW_MS
+})
+
+/**
+ * Expiry as words instead of an ISO stamp; a value the UTC reader refuses is shown raw, exactly
+ * like the countdown falls back to the raw text, so an odd server answer never renders "-".
+ */
+function formatExpiry(value: string | null): string {
+  if (value === null) {
+    return MISSING_TEXT
+  }
+  const trimmed = value.trim()
+  if (parseUtcDateTime(trimmed) === null) {
+    return trimmed
+  }
+  return `${formatEventDate(trimmed.slice(0, 10))} · ${formatTimeOfDay(trimmed)}`
+}
 
 const missingFields = computed<string[]>(() => {
   const entries: Array<[keyof CardDetails, string]> = [
@@ -237,37 +271,50 @@ function onCancelled(cancelled: Booking): void {
     <p v-else-if="errorMessage" class="error load-error" role="alert">{{ errorMessage }}</p>
 
     <template v-else-if="booking">
-      <dl class="reservation-details">
-        <dt>Reservation number</dt>
-        <dd class="booking-id">{{ booking.id }}</dd>
-        <dt>Event</dt>
-        <dd class="event-name">{{ eventName }}</dd>
-        <template v-if="hasSeats">
-          <dt>Seats</dt>
-          <dd>
-            <ul class="booking-seats">
-              <li v-for="seat in seats" :key="seat.seatId" class="booking-seat">
-                <span class="booking-seat-sector">{{ seat.sectorName }}</span>
-                <span class="booking-seat-row">Row {{ seat.row }}</span>
-                <span class="booking-seat-number">Seat {{ seat.number }}</span>
-              </li>
-            </ul>
+      <TicketStub orientation="horizontal" class="reservation-ticket">
+        <div class="ticket-head">
+          <EventPoster :event-id="String(booking.eventId)" :name="eventName" size="thumbnail" />
+          <h3 class="event-name">{{ eventName }}</h3>
+        </div>
+
+        <dl class="reservation-details">
+          <dt>Reservation number</dt>
+          <dd class="booking-id">{{ booking.id }}</dd>
+          <template v-if="hasSeats">
+            <dt>Seats</dt>
+            <dd>
+              <ul class="booking-seats">
+                <li v-for="seat in seats" :key="seat.seatId" class="booking-seat">
+                  <span class="booking-seat-sector">{{ seat.sectorName }}</span>
+                  <span class="booking-seat-row">Row {{ seat.row }}</span>
+                  <span class="booking-seat-number">Seat {{ seat.number }}</span>
+                </li>
+              </ul>
+            </dd>
+          </template>
+          <template v-else>
+            <dt>Tickets</dt>
+            <dd class="booking-tickets">{{ booking.tickets }}</dd>
+          </template>
+          <dt>Pay by</dt>
+          <dd class="booking-expires">
+            <span
+              v-if="countdown !== null"
+              class="booking-countdown"
+              :class="{ 'is-urgent': countdownUrgent }"
+            >{{ countdown }}</span>
+            <span v-else>{{ formatExpiry(booking.expiresAt) }}</span>
           </dd>
+        </dl>
+
+        <template #stub>
+          <p class="stub-caption">Amount</p>
+          <p class="booking-amount">{{ formatPln(booking.amount) }}</p>
+          <p class="stub-status">
+            <StatusBadge class="booking-status" :status="booking.status" />
+          </p>
         </template>
-        <template v-else>
-          <dt>Tickets</dt>
-          <dd class="booking-tickets">{{ booking.tickets }}</dd>
-        </template>
-        <dt>Status</dt>
-        <dd class="booking-status">{{ booking.status }}</dd>
-        <dt>Amount</dt>
-        <dd class="booking-amount">{{ formatPln(booking.amount) }}</dd>
-        <dt>Pay by</dt>
-        <dd class="booking-expires">
-          <span v-if="countdown !== null" class="booking-countdown">{{ countdown }}</span>
-          <span v-else>{{ booking.expiresAt ?? '-' }}</span>
-        </dd>
-      </dl>
+      </TicketStub>
 
       <p v-if="acceptedCard !== null" class="success payment-confirmed" role="status">
         Payment accepted, card ending {{ acceptedCard }}.
@@ -366,16 +413,28 @@ function onCancelled(cancelled: Booking): void {
 </template>
 
 <style scoped>
-.booking-details {
-  max-width: 480px;
-  margin: 0 auto;
+/* The shell (#279) sizes the column from route meta, so no page max-width here. */
+.reservation-ticket {
+  margin-bottom: var(--space-l);
+}
+
+.ticket-head {
+  align-items: center;
+  display: flex;
+  gap: var(--space-s);
+  margin-bottom: var(--space-m);
+}
+
+.ticket-head .event-name {
+  font-family: var(--font-heading);
+  margin: 0;
 }
 
 .reservation-details {
   display: grid;
+  gap: var(--space-2xs) var(--space-m);
   grid-template-columns: auto 1fr;
-  gap: 0.25rem 1rem;
-  margin-bottom: 1.5rem;
+  margin: 0;
 }
 
 .reservation-details dt {
@@ -388,40 +447,66 @@ function onCancelled(cancelled: Booking): void {
 
 .booking-seats {
   list-style: none;
-  padding: 0;
   margin: 0;
+  padding: 0;
 }
 
 .booking-seat {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-s);
 }
 
+/* The countdown is the one number on the ticket that runs out (req 7.2). */
 .booking-countdown {
+  font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.booking-countdown.is-urgent {
+  border: 2px solid var(--color-background);
+  border-radius: var(--radius-s);
+  padding: var(--space-3xs) var(--space-xs);
+  text-decoration: underline;
+}
+
+.stub-caption {
+  font-size: 0.8125rem;
+  margin: 0;
+}
+
+.stub-status {
+  margin: var(--space-s) 0 0;
+}
+
+.booking-amount {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin: var(--space-2xs) 0 0;
 }
 
 .payment-form {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  border-top: 1px solid #ddd;
-  padding-top: 1rem;
-  margin-bottom: 1rem;
+  gap: var(--space-xs);
+  border-top: 1px solid var(--color-border-control);
+  padding-top: var(--space-m);
+  margin-bottom: var(--space-m);
 }
 
 .payment-form h3 {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-2xs);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-2xs);
 }
 
 .field input {
-  padding: 0.35rem;
+  padding: var(--space-2xs);
 }
 
 .pay,
@@ -431,14 +516,14 @@ function onCancelled(cancelled: Booking): void {
 }
 
 .cancel-booking {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-m);
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .success {
-  color: #1b7f3a;
+  color: var(--color-success);
 }
 </style>

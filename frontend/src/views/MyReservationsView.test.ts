@@ -33,6 +33,17 @@ const oldest: Booking = {
   expiresAt: null,
 }
 
+const cancelled: Booking = {
+  id: 44,
+  eventId: 7,
+  customerName: 'Ada Lovelace',
+  customerId: 7,
+  tickets: 1,
+  status: 'CANCELLED',
+  amount: 129.99,
+  expiresAt: null,
+}
+
 const seated: Booking = {
   id: 43,
   eventId: 7,
@@ -101,6 +112,8 @@ function mountView() {
   return mount(MyReservationsView, { global: { plugins: [router] } })
 }
 
+const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
+
 describe('MyReservationsView', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
@@ -110,7 +123,7 @@ describe('MyReservationsView', () => {
     await router.replace('/')
   })
 
-  it('renders event, ticket count and status in the order the API returned them', async () => {
+  it('renders ticket stubs with event, day, ticket count, amount and status in the API order', async () => {
     await signInAtMyReservations()
     mockEndpoints({
       [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest, oldest] },
@@ -122,11 +135,17 @@ describe('MyReservationsView', () => {
 
     const rows = wrapper.findAll('.booking-row')
     expect(rows).toHaveLength(2)
+    expect(rows[0]?.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    expect(rows[0]?.find('[data-testid="event-poster"]').attributes('data-size')).toBe('thumbnail')
     expect(rows[0]?.find('.event-name').text()).toBe('Jazz Evening')
+    expect(rows[0]?.find('.booking-date').text()).toBe('Sun, 20 July 2025')
     expect(rows[0]?.find('.tickets').text()).toBe('3')
-    expect(rows[0]?.find('.status').text()).toBe('PENDING_PAYMENT')
+    expect(normalize(rows[0]?.find('.booking-amount').text() ?? '')).toBe('389,97 zł')
+    expect(rows[0]?.find('.status').text()).toBe('Awaiting payment')
     expect(rows[1]?.find('.tickets').text()).toBe('2')
-    expect(rows[1]?.find('.status').text()).toBe('CONFIRMED')
+    expect(normalize(rows[1]?.find('.booking-amount').text() ?? '')).toBe('250,00 zł')
+    expect(rows[1]?.find('.status').text()).toBe('Confirmed')
+    expect(rows[1]?.find('.booking-date').text()).toBe('-')
   })
 
   it('lists the booked seats of a seat-based reservation instead of the ticket count', async () => {
@@ -147,7 +166,7 @@ describe('MyReservationsView', () => {
     ])
     expect(rows[1]?.findAll('.booking-seat')).toHaveLength(0)
     expect(rows[1]?.find('.tickets').text()).toBe('2')
-    expect(rows[0]?.find('.details-link').exists()).toBe(true)
+    expect(rows[0]?.find('.next-action').exists()).toBe(true)
   })
 
   it('keeps the ticket count and renders no seat text for a legacy reservation without seats', async () => {
@@ -166,21 +185,56 @@ describe('MyReservationsView', () => {
     expect(tickets.text()).not.toMatch(/Seat|Row/)
   })
 
-  it('links every reservation to its details page', async () => {
+  it('offers pay as the next action of an unpaid reservation (req 7.6)', async () => {
     await signInAtMyReservations()
     mockEndpoints({
-      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest, oldest] },
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest] },
       [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
     })
 
     const wrapper = mountView()
     await flushPromises()
 
-    const links = wrapper.findAll('.details-link')
-    expect(links.map((link) => link.attributes('href'))).toEqual(['/my-reservations/42', '/my-reservations/41'])
+    const action = wrapper.get('.booking-row .next-action')
+    expect(action.text()).toBe('Pay')
+    expect(action.classes()).toContain('pay-link')
+    expect(action.attributes('href')).toBe('/my-reservations/42')
   })
 
-  it('offers the tickets page only for confirmed reservations', async () => {
+  it('offers open tickets as the next action of a confirmed reservation', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [oldest] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const action = wrapper.get('.booking-row .next-action')
+    expect(action.text()).toBe('Open tickets')
+    expect(action.classes()).toContain('tickets-link')
+    expect(action.attributes('href')).toBe('/my-reservations/41/tickets')
+  })
+
+  it('offers only a view action for a cancelled reservation', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [cancelled] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const action = wrapper.get('.booking-row .next-action')
+    expect(action.text()).toBe('View')
+    expect(action.attributes('href')).toBe('/my-reservations/44')
+    expect(wrapper.find('.pay-link').exists()).toBe(false)
+    expect(wrapper.find('.tickets-link').exists()).toBe(false)
+  })
+
+  it('offers the tickets action only on confirmed reservations', async () => {
     await signInAtMyReservations()
     mockEndpoints({
       [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest, oldest] },

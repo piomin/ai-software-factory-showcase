@@ -578,7 +578,7 @@ async function onReserve(): Promise<void> {
       <section v-else-if="confirmation !== null" class="confirmation">
         <h3>Reservation placed</h3>
         <BookingSummary :booking="confirmation" />
-        <RouterLink class="reservation-link" :to="`/bookings/${confirmation.id}`">View reservation</RouterLink>
+        <RouterLink class="reservation-link" :to="`/my-reservations/${confirmation.id}`">View reservation</RouterLink>
       </section>
     </template>
   </section>

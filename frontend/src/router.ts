@@ -61,11 +61,16 @@ const routes: RouteRecordRaw[] = [
     component: () => import('./views/MyTicketsView.vue'),
     meta: { requiresAuth: true, title: 'Tickets', layout: 'narrow' },
   },
+  // Legacy deep link (N7 of #260, req 7.1): old messages and bookmarks point at `/bookings/:id`,
+  // which only ever showed a placeholder. It now lands on the real reservation screen; the query
+  // and hash travel along, and auth is enforced by the target route's own guard.
   {
     path: '/bookings/:id',
-    name: 'booking',
-    component: () => import('./views/BookingView.vue'),
-    meta: { requiresAuth: true, title: 'Booking', layout: 'narrow' },
+    redirect: (to) => ({
+      path: '/my-reservations/' + to.params.id,
+      query: to.query,
+      hash: to.hash,
+    }),
   },
   {
     path: '/book/:eventId',
