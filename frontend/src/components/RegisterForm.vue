@@ -4,15 +4,25 @@ import { useRoute } from 'vue-router'
 
 import { ApiError, register } from '../api/auth'
 import { redirectQuery } from '../utils/redirect'
+import Alert from './ui/Alert.vue'
+import BaseButton from './ui/BaseButton.vue'
+import FormField from './ui/FormField.vue'
+import PasswordInput from './ui/PasswordInput.vue'
+import TextInput from './ui/TextInput.vue'
 
 /**
- * Sign-up form (req 1.1-1.4). The checks below run before any request, so an invalid form never
- * reaches the account service; the server still decides on a duplicate e-mail (409) and on its own
- * password policy.
+ * Sign-up form (req 1.1-1.4, redesigned by 9.3 of #260). The checks below run before any request, so
+ * an invalid form never reaches the account service; the server still decides on a duplicate e-mail
+ * (409) and on its own password policy.
+ *
+ * The password rules are shown as a hint next to the field *before* any submit, so the customer
+ * knows them up front; the matching error still only appears once they have tried to submit, keeping
+ * the validate-on-submit behaviour. Both password fields expose a show/hide toggle.
  */
 const MIN_PASSWORD_LENGTH = 8
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DUPLICATE_EMAIL_MESSAGE = 'This e-mail address is already registered'
+const PASSWORD_RULES_HINT = `Use at least ${MIN_PASSWORD_LENGTH} characters.`
 
 const route = useRoute()
 
@@ -93,48 +103,35 @@ async function onSubmit(): Promise<void> {
       <RouterLink class="login-link" :to="loginTo">Log in</RouterLink>
     </div>
     <form v-else novalidate @submit.prevent="onSubmit">
-      <p v-if="serverMessage !== null" class="form-error" role="alert">{{ serverMessage }}</p>
-      <div class="field">
-        <label for="register-email">E-mail address</label>
-        <input id="register-email" v-model="email" name="email" type="email" autocomplete="email" />
-        <p v-if="submitted && emailError !== null" class="field-error">{{ emailError }}</p>
-      </div>
-      <div class="field">
-        <label for="register-display-name">Display name</label>
-        <input
-          id="register-display-name"
-          v-model="displayName"
-          name="displayName"
-          type="text"
-          autocomplete="name"
-        />
-        <p v-if="submitted && displayNameError !== null" class="field-error">{{ displayNameError }}</p>
-      </div>
-      <div class="field">
-        <label for="register-password">Password</label>
-        <input
-          id="register-password"
-          v-model="password"
-          name="password"
-          type="password"
-          autocomplete="new-password"
-        />
-        <p v-if="submitted && passwordError !== null" class="field-error">{{ passwordError }}</p>
-      </div>
-      <div class="field">
-        <label for="register-confirm-password">Confirm password</label>
-        <input
-          id="register-confirm-password"
-          v-model="confirmPassword"
-          name="confirmPassword"
-          type="password"
-          autocomplete="new-password"
-        />
-        <p v-if="submitted && confirmPasswordError !== null" class="field-error">
-          {{ confirmPasswordError }}
-        </p>
-      </div>
-      <button type="submit" :disabled="pending">Create account</button>
+      <Alert v-if="serverMessage !== null" class="form-error" variant="danger">{{ serverMessage }}</Alert>
+      <FormField label="E-mail address" id="register-email" :error="submitted ? emailError : null">
+        <TextInput v-model="email" name="email" type="email" autocomplete="email" />
+      </FormField>
+      <FormField
+        label="Display name"
+        id="register-display-name"
+        hint="Shown to the organizer with your reservation."
+        :error="submitted ? displayNameError : null"
+      >
+        <TextInput v-model="displayName" name="displayName" autocomplete="name" />
+      </FormField>
+      <FormField
+        label="Password"
+        id="register-password"
+        :hint="PASSWORD_RULES_HINT"
+        :error="submitted ? passwordError : null"
+      >
+        <PasswordInput v-model="password" name="password" autocomplete="new-password" />
+      </FormField>
+      <FormField
+        label="Confirm password"
+        id="register-confirm-password"
+        hint="Type the same password again."
+        :error="submitted ? confirmPasswordError : null"
+      >
+        <PasswordInput v-model="confirmPassword" name="confirmPassword" autocomplete="new-password" />
+      </FormField>
+      <BaseButton class="register-submit" type="submit" :pending="pending">Create account</BaseButton>
     </form>
   </section>
 </template>
@@ -142,22 +139,21 @@ async function onSubmit(): Promise<void> {
 <style scoped>
 .register-form {
   max-width: 24rem;
+  width: 100%;
 }
 
-.field {
+.register-form h2 {
+  margin-top: 0;
+}
+
+form {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.75rem;
-}
-
-.field-error,
-.form-error {
-  color: #b00020;
+  gap: var(--space-s);
 }
 
 .confirmation .login-link {
   display: inline-block;
-  margin-top: 0.5rem;
+  margin-top: var(--space-xs);
 }
 </style>

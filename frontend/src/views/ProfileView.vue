@@ -3,16 +3,28 @@ import { onMounted, ref } from 'vue'
 
 import { ApiError, changePassword, updateDisplayName } from '../api/auth'
 import { useAuth } from '../composables/useAuth'
+import Alert from '../components/ui/Alert.vue'
+import BaseButton from '../components/ui/BaseButton.vue'
+import FormField from '../components/ui/FormField.vue'
+import PasswordInput from '../components/ui/PasswordInput.vue'
+import TextInput from '../components/ui/TextInput.vue'
 
 /**
- * Account screen (req 5.1-5.3): shows the e-mail and display name of the signed-in customer and
- * offers two independent forms - one for the display name, one for the password. Validation that
- * the customer can fix locally runs before any request; everything else is rendered from the
- * Problem Details returned by the account service.
+ * Account screen (req 5.1-5.3, redesigned by 9.3/9.4 of #260). Grouped into three labelled sections -
+ * account data, change display name, change password - each carrying its own inline success/error
+ * {@link Alert} beside its own form, so a message for one action never appears under another. The
+ * fields use the shared kit and every password input has a show/hide toggle; the password rules are
+ * shown as a hint before any submit.
+ *
+ * Validation the customer can fix locally still runs before a request; everything else is rendered
+ * from the Problem Details returned by the account service. `useAuth` and the 401 redirect (#97/#98,
+ * N1) live outside this component and are untouched.
  */
 
 const MIN_PASSWORD_LENGTH = 8
 const MAX_DISPLAY_NAME_LENGTH = 80
+const DISPLAY_NAME_HINT = 'Shown to the organizer with your reservation.'
+const PASSWORD_RULES_HINT = `Use at least ${MIN_PASSWORD_LENGTH} characters.`
 
 const { profile, loadProfile, setProfile } = useAuth()
 
@@ -102,50 +114,81 @@ function messageOf(reason: unknown): string {
   <section class="profile">
     <h2>Profile</h2>
 
-    <p v-if="loading" class="loading">Loading profile...</p>
-    <p v-else-if="loadError" class="error load-error">{{ loadError }}</p>
-    <dl v-else-if="profile" class="account-details">
-      <dt>E-mail</dt>
-      <dd class="email">{{ profile.email }}</dd>
-      <dt>Display name</dt>
-      <dd class="display-name">{{ profile.displayName }}</dd>
-    </dl>
+    <section class="profile-section account-section" aria-labelledby="account-heading">
+      <h3 id="account-heading">Account</h3>
+      <p v-if="loading" class="loading">Loading profile...</p>
+      <Alert v-else-if="loadError !== null" variant="danger" class="load-error">{{ loadError }}</Alert>
+      <dl v-else-if="profile !== null" class="account-details">
+        <dt>E-mail</dt>
+        <dd class="email">{{ profile.email }}</dd>
+        <dt>Display name</dt>
+        <dd class="display-name">{{ profile.displayName }}</dd>
+      </dl>
+    </section>
 
-    <form class="display-name-form" @submit.prevent="submitDisplayName">
-      <h3>Change display name</h3>
-      <label for="displayName">Display name</label>
-      <input id="displayName" v-model="displayName" name="displayName" type="text" :maxlength="MAX_DISPLAY_NAME_LENGTH" />
-      <p v-if="nameError" class="error name-error">{{ nameError }}</p>
-      <p v-if="nameSaved" class="success name-saved">{{ nameSaved }}</p>
-      <button type="submit" class="save-name" :disabled="savingName">Save display name</button>
-    </form>
+    <section class="profile-section name-section" aria-labelledby="name-heading">
+      <h3 id="name-heading">Change display name</h3>
+      <form class="display-name-form" novalidate @submit.prevent="submitDisplayName">
+        <FormField label="Display name" id="displayName" :hint="DISPLAY_NAME_HINT" :error="nameError">
+          <TextInput v-model="displayName" name="displayName" :maxlength="MAX_DISPLAY_NAME_LENGTH" autocomplete="name" />
+        </FormField>
+        <Alert v-if="nameSaved !== null" variant="success" class="name-saved">{{ nameSaved }}</Alert>
+        <BaseButton type="submit" class="save-name" :pending="savingName">Save display name</BaseButton>
+      </form>
+    </section>
 
-    <form class="password-form" @submit.prevent="submitPassword">
-      <h3>Change password</h3>
-      <label for="currentPassword">Current password</label>
-      <input id="currentPassword" v-model="currentPassword" name="currentPassword" type="password" autocomplete="current-password" />
-      <label for="newPassword">New password</label>
-      <input id="newPassword" v-model="newPassword" name="newPassword" type="password" autocomplete="new-password" />
-      <label for="confirmPassword">Confirm new password</label>
-      <input id="confirmPassword" v-model="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" />
-      <p v-if="passwordError" class="error password-error">{{ passwordError }}</p>
-      <p v-if="passwordSaved" class="success password-saved">{{ passwordSaved }}</p>
-      <button type="submit" class="save-password" :disabled="savingPassword">Change password</button>
-    </form>
+    <section class="profile-section password-section" aria-labelledby="password-heading">
+      <h3 id="password-heading">Change password</h3>
+      <form class="password-form" novalidate @submit.prevent="submitPassword">
+        <FormField label="Current password" id="currentPassword">
+          <PasswordInput v-model="currentPassword" name="currentPassword" autocomplete="current-password" />
+        </FormField>
+        <FormField label="New password" id="newPassword" :hint="PASSWORD_RULES_HINT" :error="passwordError">
+          <PasswordInput v-model="newPassword" name="newPassword" autocomplete="new-password" />
+        </FormField>
+        <FormField label="Confirm new password" id="confirmPassword">
+          <PasswordInput v-model="confirmPassword" name="confirmPassword" autocomplete="new-password" />
+        </FormField>
+        <Alert v-if="passwordSaved !== null" variant="success" class="password-saved">{{ passwordSaved }}</Alert>
+        <BaseButton type="submit" class="save-password" :pending="savingPassword">Change password</BaseButton>
+      </form>
+    </section>
   </section>
 </template>
 
 <style scoped>
 .profile {
-  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
   margin: 0 auto;
+  max-width: 32rem;
+  width: 100%;
+}
+
+.profile h2 {
+  margin: 0;
+}
+
+.profile-section {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-m);
+}
+
+.profile-section h3 {
+  margin: 0;
 }
 
 .account-details {
   display: grid;
+  gap: var(--space-2xs) var(--space-m);
   grid-template-columns: auto 1fr;
-  gap: 0.25rem 1rem;
-  margin-bottom: 1.5rem;
 }
 
 .account-details dt {
@@ -159,18 +202,11 @@ function messageOf(reason: unknown): string {
 form {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 1rem;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  margin-bottom: 1.5rem;
+  gap: var(--space-s);
 }
 
-.error {
-  color: #b00020;
-}
-
-.success {
-  color: #1b7f3a;
+.loading {
+  color: var(--color-text-muted);
+  margin: 0;
 }
 </style>

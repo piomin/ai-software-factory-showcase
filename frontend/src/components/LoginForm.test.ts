@@ -145,4 +145,13 @@ describe('LoginForm', () => {
 
     expect(wrapper.get('a.register-link').attributes('href')).toBe('/register')
   })
+
+  it('offers a password visibility toggle that flips the password input type (9.3)', async () => {
+    const wrapper = mountForm()
+    const input = wrapper.get('input[name="password"]')
+    expect(input.attributes('type')).toBe('password')
+
+    await wrapper.get('[data-testid="password-toggle"]').trigger('click')
+    expect(input.attributes('type')).toBe('text')
+  })
 })
