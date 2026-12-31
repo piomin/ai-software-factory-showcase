@@ -15,7 +15,10 @@
  * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
  * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
- * changes (N2/N3). The grid collapses into a single tab stop with a roving tabindex: Tab lands on
+ * changes (N2/N3). Refreshing the map never replaces the rendered grid: the placeholder shows only
+ * for the first load, while later loads keep the current seats, the scroll position, the focus and
+ * the selection on screen; a failing refresh keeps the last known map and offers "Try again" next to
+ * the still-visible conflict message (4.1/4.4). The grid collapses into a single tab stop with a roving tabindex: Tab lands on
  * exactly one seat and never has to cross every seat on the way to the summary; arrow keys move the
  * focus between seats (free seats only, gaps skipped), Home/End go to the first/last free seat of
  * the row and Enter/Space toggle the seat in focus (req 3.4, N3).
@@ -56,7 +59,9 @@ const {
   sectors,
   seats,
   loading,
+  refreshing,
   loadError,
+  refreshError,
   selectedSeats,
   total,
   canReserve,
@@ -430,6 +435,18 @@ async function onReserve(): Promise<void> {
     </template>
 
     <template v-else>
+      <p v-if="refreshError !== null" class="error refresh-error" role="alert">
+        {{ refreshError }}
+      </p>
+      <button
+        v-if="refreshError !== null"
+        class="refresh-retry"
+        type="button"
+        :disabled="refreshing"
+        @click="load"
+      >
+        Try again
+      </button>
       <p v-if="reserveError" class="error reserve-error" role="alert">{{ reserveError }}</p>
       <ul v-if="unavailableSeats.length > 0" class="unavailable-seats" role="alert">
         <li v-for="seat in unavailableSeats" :key="`u-${seat.id}`" class="unavailable-seat">
@@ -442,7 +459,8 @@ async function onReserve(): Promise<void> {
       <h3 class="map-heading">Choose seats</h3>
 
       <div class="map-header">
-        <button class="refresh" type="button" :disabled="loading" @click="load">Refresh</button>
+        <button class="refresh" type="button" :disabled="loading || refreshing" @click="load">Refresh</button>
+        <p v-if="refreshing" class="refreshing" role="status">Updating seat map...</p>
       </div>
 
       <div v-if="created === null" class="map-layout">
@@ -607,6 +625,19 @@ async function onReserve(): Promise<void> {
 }
 
 .map-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.refreshing {
+  margin: 0;
+  color: #666;
+  font-style: italic;
+}
+
+.refresh-retry {
   margin-bottom: 1rem;
 }
 

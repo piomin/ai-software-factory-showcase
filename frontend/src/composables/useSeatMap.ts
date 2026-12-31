@@ -28,12 +28,24 @@ export const BOOKING_UNAVAILABLE = 'Booking is temporarily unavailable, please t
  * the booking call drops the conflicting seats from the selection and reloads the map (3.3/6.4).
  * Selected ids that stop being FREE after any reload are pruned so the summary can never offer a
  * seat that is no longer bookable.
+ *
+ * Loads split into a first load and refreshes (4.1/4.4): while no map has been rendered yet
+ * {@link loading} covers the placeholder, afterwards the already rendered sectors/seats stay on
+ * screen untouched until the response arrives ({@link refreshing} covers that phase and can disable
+ * the refresh control). A refresh failure keeps the last known map, reports through
+ * {@link refreshError} instead of {@link loadError}, and never touches the conflict messages of a
+ * failed reservation, so a failing reload after a 409 shows both.
  */
 export function useSeatMap(eventId: number) {
   const sectors = ref<SeatSector[]>([])
   const seats = ref<Seat[]>([])
   const loading = ref(true)
+  const refreshing = ref(false)
   const loadError = ref<string | null>(null)
+  const refreshError = ref<string | null>(null)
+
+  /** True once a seat map has been rendered; from then on every load refreshes in place. */
+  const mapRendered = ref(false)
 
   const selectedIds = ref<number[]>([])
 
@@ -71,17 +83,33 @@ export function useSeatMap(eventId: number) {
   })
 
   async function load(): Promise<void> {
-    loading.value = true
-    loadError.value = null
+    const refresh = mapRendered.value
+    if (refresh) {
+      refreshing.value = true
+      refreshError.value = null
+    } else {
+      loading.value = true
+      loadError.value = null
+    }
     try {
       const map = await fetchSeatMap(eventId)
       sectors.value = map.sectors
       seats.value = map.seats
       pruneSelection()
+      mapRendered.value = true
     } catch (reason: unknown) {
-      loadError.value = messageOf(reason, SEAT_MAP_UNAVAILABLE)
+      const message = messageOf(reason, SEAT_MAP_UNAVAILABLE)
+      if (refresh) {
+        refreshError.value = message
+      } else {
+        loadError.value = message
+      }
     } finally {
-      loading.value = false
+      if (refresh) {
+        refreshing.value = false
+      } else {
+        loading.value = false
+      }
     }
   }
 
@@ -155,7 +183,9 @@ export function useSeatMap(eventId: number) {
     sectors,
     seats,
     loading,
+    refreshing,
     loadError,
+    refreshError,
     selectedIds,
     selectedSeats,
     total,

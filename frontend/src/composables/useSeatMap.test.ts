@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
-import { createBookingWithSeats } from '../api/bookings'
+import { ApiError, createBookingWithSeats } from '../api/bookings'
 import { fetchSeatMap } from '../api/seats'
 import type { Seat, SeatMap as SeatMapDto } from '../api/seats'
 import {
   MAX_SEATS,
   SEAT_LIMIT_MESSAGE,
+  SEAT_MAP_UNAVAILABLE,
   resolveSeatFocus,
   useSeatMap,
   type SeatRowLayout,
@@ -121,6 +122,77 @@ describe('useSeatMap', () => {
     await map.reserve()
 
     expect(createBookingWithSeats).toHaveBeenCalledWith(7, '', [101])
+  })
+
+  it('refreshes in place: a second load never shows the first-load state and keeps seats and selection', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+
+    let settleRefresh!: (map: SeatMapDto) => void
+    const pending = new Promise<SeatMapDto>((resolve) => {
+      settleRefresh = resolve
+    })
+    vi.mocked(fetchSeatMap).mockReturnValue(pending)
+
+    const refresh = map.load()
+    await nextTick()
+
+    expect(map.loading.value).toBe(false)
+    expect(map.refreshing.value).toBe(true)
+    expect(map.seats.value).toHaveLength(3)
+    expect(map.selectedIds.value).toEqual([101])
+
+    settleRefresh(seatMapDto(3))
+    await refresh
+
+    expect(map.refreshing.value).toBe(false)
+    expect(map.seats.value).toHaveLength(3)
+    expect(map.selectedIds.value).toEqual([101])
+    expect(map.total.value).toBe(50)
+    expect(map.loadError.value).toBeNull()
+    expect(map.refreshError.value).toBeNull()
+  })
+
+  it('keeps the last known map when a refresh fails and reports it through refreshError only', async () => {
+    const map = await setupWithSeatMap(3)
+
+    vi.mocked(fetchSeatMap).mockRejectedValue(new Error('network down'))
+    await map.load()
+
+    expect(map.seats.value).toHaveLength(3)
+    expect(map.refreshError.value).toBe(SEAT_MAP_UNAVAILABLE)
+    expect(map.loadError.value).toBeNull()
+    expect(map.refreshing.value).toBe(false)
+
+    vi.mocked(fetchSeatMap).mockResolvedValue(seatMapDto(4))
+    await map.load()
+
+    expect(map.seats.value).toHaveLength(4)
+    expect(map.refreshError.value).toBeNull()
+  })
+
+  it('after a failed reload following a 409 keeps the conflict message next to the refresh error', async () => {
+    const map = await setupWithSeatMap(3)
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+    vi.mocked(createBookingWithSeats).mockRejectedValue(
+      new ApiError(
+        'Some of the selected seats are no longer available',
+        'Conflict',
+        'Some of the selected seats are no longer available',
+        409,
+        [{ id: 101, sectorName: 'Standard', row: 'A', number: 101, status: 'SOLD' }],
+      ),
+    )
+    vi.mocked(fetchSeatMap).mockRejectedValue(new Error('network down'))
+
+    await map.reserve()
+
+    expect(map.seats.value).toHaveLength(3)
+    expect(map.reserveError.value).toBe('Some of the selected seats are no longer available')
+    expect(map.refreshError.value).toBe(SEAT_MAP_UNAVAILABLE)
+    expect(map.loadError.value).toBeNull()
+    expect(map.selectedIds.value).toEqual([102])
   })
 })
 
