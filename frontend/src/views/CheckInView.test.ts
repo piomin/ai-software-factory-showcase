@@ -415,6 +415,128 @@ describe('CheckInView', () => {
     expect(wrapper.find('.ticket-table').exists()).toBe(false)
   })
 
+  it('answers an admission with the admitted outcome, its check icon and its text (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: [
+        { status: 200, body: roster },
+        { status: 200, body: rosterAfterAdmission },
+      ],
+      [`POST ${CHECK_IN_PATH}`]: {
+        status: 200,
+        body: { guestName: 'Ana Kowalska', seat: 'A12', checkedInAt: '2026-06-01T18:05:00' },
+      },
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-4F7Q')
+
+    const result = wrapper.get('.check-in-result')
+    expect(result.classes()).toContain('outcome-admitted')
+    expect(result.text()).toBe('Admitted: Ana Kowalska - A12')
+    expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('check')
+    expect(wrapper.get('.result-icon').find('svg').exists()).toBe(true)
+  })
+
+  it('answers an already used ticket with its own info icon and text, not colour only (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: { status: 200, body: roster },
+      [`POST ${CHECK_IN_PATH}`]: problem(
+        'Ticket Already Checked In',
+        `ticket was already checked in at ${FIRST_CHECK_IN} UTC`,
+        409,
+      ),
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-0001')
+
+    const result = wrapper.get('.check-in-result')
+    expect(result.classes()).toContain('outcome-already-used')
+    expect(result.text()).toBe(`Ticket was already checked in at ${FIRST_CHECK_IN} UTC`)
+    expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('info')
+  })
+
+  it('answers a voided ticket with its own danger icon and text, not colour only (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: { status: 200, body: roster },
+      [`POST ${CHECK_IN_PATH}`]: problem(
+        'Ticket Voided',
+        'ticket has been voided and can no longer be checked in',
+        409,
+      ),
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-0002')
+
+    const result = wrapper.get('.check-in-result')
+    expect(result.classes()).toContain('outcome-void')
+    expect(result.text()).toBe('Ticket voided - no admission')
+    expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('danger')
+  })
+
+  it('answers an unknown code with its own search icon and text, not colour only (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: { status: 200, body: roster },
+      [`POST ${CHECK_IN_PATH}`]: problem('Ticket Not Found', 'ticket not found for this event', 404),
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-0003')
+
+    const result = wrapper.get('.check-in-result')
+    expect(result.classes()).toContain('outcome-not-found')
+    expect(result.text()).toBe('Ticket not found - no admission')
+    expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('search')
+  })
+
+  it('answers a closed check-in window with its own warning icon and text (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: { status: 200, body: roster },
+      [`POST ${CHECK_IN_PATH}`]: problem(
+        'Check-in Window',
+        'the check-in window for this event has closed',
+        409,
+      ),
+    })
+
+    const wrapper = await mountAt()
+    await scanCode(wrapper, 'TKT-0004')
+
+    const result = wrapper.get('.check-in-result')
+    expect(result.classes()).toContain('outcome-closed')
+    expect(result.text()).toBe('The check-in window for this event has closed')
+    expect(wrapper.get('.result-icon').attributes('data-icon')).toBe('warning')
+  })
+
+  it('shows the arrivals progress bar and moves it only after an admission (#307)', async () => {
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: [
+        { status: 200, body: roster },
+        { status: 200, body: rosterAfterAdmission },
+      ],
+      [`POST ${CHECK_IN_PATH}`]: [
+        problem('Ticket Not Found', 'ticket not found for this event', 404),
+        {
+          status: 200,
+          body: { guestName: 'Ana Kowalska', seat: 'A12', checkedInAt: '2026-06-01T18:05:00' },
+        },
+      ],
+    })
+
+    const wrapper = await mountAt()
+    const bar = wrapper.get('.arrivals-bar')
+    expect(bar.attributes('role')).toBe('progressbar')
+    expect(bar.attributes('aria-valuenow')).toBe('0')
+
+    await scanCode(wrapper, 'TKT-BAD')
+    expect(wrapper.get('.arrivals-bar').attributes('aria-valuenow')).toBe('0')
+
+    await scanCode(wrapper, 'TKT-GOOD')
+    expect(wrapper.get('.arrivals-bar').attributes('aria-valuenow')).toBe('33')
+    expect(wrapper.get('.arrivals-caption').text()).toBe('1 of 3 checked in')
+  })
+
   it('refuses to scan or load when the address names no event', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(asResponse(404))
 
