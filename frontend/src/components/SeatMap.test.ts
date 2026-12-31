@@ -457,6 +457,108 @@ describe('SeatMap', () => {
     expect(callsTo('GET', SEATS_PATH)).toBe(1)
   })
 
+  it('keeps the rendered seats while a refresh is pending and focus and selection after it succeeds', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMapAttached()
+    await flushPromises()
+
+    await focusSeat(wrapper, 101)
+    await wrapper.get('[data-seat-id="101"]').trigger('click')
+    await flushPromises()
+    expect(activeSeatId()).toBe('101')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+
+    let settleRefresh!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      settleRefresh = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+      if (key === `GET ${SEATS_PATH}`) {
+        return pending
+      }
+      return asResponse(200, publishedEvent())
+    })
+
+    await wrapper.get('button.refresh').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.loading').exists()).toBe(false)
+    expect(wrapper.find('.refreshing').exists()).toBe(true)
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+
+    settleRefresh(asResponse(200, seatMap()))
+    await flushPromises()
+
+    expect(wrapper.find('.refreshing').exists()).toBe(false)
+    expect(activeSeatId()).toBe('101')
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+    wrapper.unmount()
+  })
+
+  it('keeps the map and the conflict message when the reload after a 409 fails and offers Try again', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 409,
+        body: {
+          title: 'Conflict',
+          detail: 'Some of the selected seats are no longer available',
+          status: 409,
+          unavailableSeats: [{ id: 101, sectorName: 'Standard', row: 'A', number: 1, status: 'SOLD' }],
+        },
+      },
+    })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'seat-service is down', status: 503 },
+      },
+      [`POST ${BOOKINGS_PATH}`]: {
+        status: 409,
+        body: {
+          title: 'Conflict',
+          detail: 'Some of the selected seats are no longer available',
+          status: 409,
+          unavailableSeats: [{ id: 101, sectorName: 'Standard', row: 'A', number: 1, status: 'SOLD' }],
+        },
+      },
+    })
+
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+    expect(wrapper.find('.loading').exists()).toBe(false)
+    expect(wrapper.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
+    expect(wrapper.findAll('.unavailable-seat')).toHaveLength(1)
+    expect(wrapper.get('.refresh-error').text()).toBe(
+      'The seat map is temporarily unavailable, please try again later',
+    )
+    expect(wrapper.get('button.refresh-retry').text()).toBe('Try again')
+
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+    await wrapper.get('button.refresh-retry').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.refresh-error').exists()).toBe(false)
+    expect(wrapper.find('.reserve-error').exists()).toBe(true)
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+  })
+
   it('shows the server message and keeps the selection when another booking failure occurs', async () => {
     await signInAtSeatMap()
     mockEndpoints({
