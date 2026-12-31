@@ -62,6 +62,17 @@ or against pre-built images:
 kubectl apply -f k8s/manifests.yaml
 ```
 
+### OpenShift
+
+The `openshift` Skaffold profile deploys to the `apps` namespace and exposes the frontend through a Route. The images are built inside the cluster from the Dockerfiles in `openshift/`, so no local Docker is needed. Log in with `oc login`, then run:
+
+```bash
+openshift/build.sh
+skaffold deploy -p openshift --build-artifacts target/openshift-images.json
+```
+
+`build.sh` creates the namespace and a random `account-jwt` secret if they do not exist yet. The databases are in memory, so every rollout resets the data.
+
 Event browsing stays available through the gateway when account-service is down: `GET /api/events` is public and the event-service Deployment carries no account-related configuration.
 
 ## Run
