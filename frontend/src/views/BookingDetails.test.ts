@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import BookingDetails from './BookingDetails.vue'
+import viewSource from './BookingDetails.vue?raw'
 import { router } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import { formatPln } from '../utils/formatPrice'
@@ -111,8 +112,17 @@ async function signInAtDetails(): Promise<void> {
   await router.replace('/my-reservations/42')
 }
 
+const hosts: HTMLDivElement[] = []
+
 function mountDetails(): VueWrapper {
-  const wrapper = mount(BookingDetails, { global: { plugins: [router] } })
+  // The cancel dialog is a teleported modal whose keyboard handling lives on `document`.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  const wrapper = mount(BookingDetails, {
+    attachTo: host,
+    global: { plugins: [router], stubs: { teleport: true } },
+  })
   mounted.push(wrapper)
   return wrapper
 }
@@ -154,6 +164,9 @@ describe('BookingDetails', () => {
   afterEach(() => {
     for (const wrapper of mounted.splice(0)) {
       wrapper.unmount()
+    }
+    for (const host of hosts.splice(0)) {
+      host.remove()
     }
     vi.useRealTimers()
     vi.unstubAllEnvs()
@@ -629,6 +642,163 @@ describe('BookingDetails', () => {
     expect(wrapper.find('form.payment-form').exists()).toBe(true)
   })
 
+  it('groups the card number into 4-4-4-4 blocks while typing (req 7.3)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const cardNumber = wrapper.get<HTMLInputElement>('input[name="cardNumber"]')
+    await cardNumber.setValue('4242')
+    expect(cardNumber.element.value).toBe('4242')
+
+    await cardNumber.setValue('42424242')
+    expect(cardNumber.element.value).toBe('4242 4242')
+
+    await cardNumber.setValue('4242424242421111')
+    expect(cardNumber.element.value).toBe('4242 4242 4242 1111')
+  })
+
+  it('regroups a pasted number that already carries dashes and spaces (req 7.3)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const cardNumber = wrapper.get<HTMLInputElement>('input[name="cardNumber"]')
+    await cardNumber.setValue('4242-4242 4242/1111')
+
+    expect(cardNumber.element.value).toBe('4242 4242 4242 1111')
+  })
+
+  it('submits the card number as plain digits - same payload as before the grouping existed (req 7.3, N2)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(postedBodies(PAY_PATH)).toEqual([JSON.stringify(GOOD_CARD)])
+    expect(JSON.parse(postedBodies(PAY_PATH)[0]).cardNumber).toBe('4242424242421111')
+  })
+
+  it('lays the card form out with expiry and CVV side by side and the CVV masked (req 7.3)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const row = wrapper.get('.card-row')
+    expect(row.find('input[name="expiry"]').exists()).toBe(true)
+    expect(row.find('input[name="cvv"]').exists()).toBe(true)
+    expect(row.find('input[name="cardNumber"]').exists()).toBe(false)
+    expect(row.find('input[name="holderName"]').exists()).toBe(false)
+    expect(wrapper.get('input[name="cvv"]').attributes('type')).toBe('password')
+  })
+
+  it('keeps every typed value and shows the decline reason as an inline alert above the fields (req 7.4)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: declined },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, DECLINE_CARD)
+
+    const alert = wrapper.get('form.payment-form .payment-error')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toBe('The card was declined by the issuing bank')
+
+    expect(wrapper.get<HTMLInputElement>('input[name="cardNumber"]').element.value).toBe('4242 4242 4242 0002')
+    expect(wrapper.get<HTMLInputElement>('input[name="holderName"]').element.value).toBe('Ada Lovelace')
+    expect(wrapper.get<HTMLInputElement>('input[name="expiry"]').element.value).toBe('12/30')
+    expect(wrapper.get<HTMLInputElement>('input[name="cvv"]').element.value).toBe('123')
+  })
+
+  it('stamps the ticket and links to the tickets page on an accepted payment (req 7.5)', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(wrapper.get('[data-testid="ticket-stub"]').classes()).toContain('is-paid')
+    const stamp = wrapper.get('.paid-stamp')
+    expect(stamp.text()).toBe('Paid')
+    expect(stamp.attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('.payment-confirmed').attributes('role')).toBe('status')
+    expect(wrapper.get('.my-tickets-link').attributes('href')).toBe('/my-reservations/42/tickets')
+  })
+
+  it('shows a pre-confirmed reservation as a finished ticket without the stamping moment', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: paidBooking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ticket-stub"]').classes()).not.toContain('is-paid')
+    expect(wrapper.find('.paid-stamp').exists()).toBe(false)
+    expect(wrapper.get('.my-tickets-link').attributes('href')).toBe('/my-reservations/42/tickets')
+  })
+
+  it('animates the success moment at most 1.5s and renders it instantly under reduced motion (req 7.5)', () => {
+    const styles = viewSource.match(/<style[^>]*>[\s\S]*?<\/style>/gu)?.join('\n') ?? ''
+    const animations = (styles.match(/animation:[^;]+;/gu) ?? []).filter(
+      (declaration) => !/\bnone\b/u.test(declaration),
+    )
+    expect(animations.length).toBeGreaterThanOrEqual(2)
+
+    // Only the dedicated 1.5s payment token drives the moment - no literal or longer durations,
+    // and no delay that would push the total beyond it.
+    for (const declaration of animations) {
+      expect(declaration).toContain('var(--motion-payment-success)')
+      expect(declaration).not.toMatch(/\b\d+(?:\.\d+)?m?s\b/u)
+      expect(declaration).not.toMatch(/animation-delay|delay:/u)
+    }
+
+    const reducedMotion = styles.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/u)
+    expect(reducedMotion).not.toBeNull()
+    expect(reducedMotion![0]).toContain('animation: none;')
+  })
+
   it('asks for confirmation before cancelling and then shows CANCELLED', async () => {
     await signInAtDetails()
     mockEndpoints({
@@ -643,7 +813,8 @@ describe('BookingDetails', () => {
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     await wrapper.get('button.cancel-booking').trigger('click')
 
-    expect(wrapper.get('.cancel-booking-dialog').attributes('role')).toBe('dialog')
+    expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(true)
+    expect(wrapper.get('[role="dialog"]').attributes('aria-modal')).toBe('true')
     expect(wrapper.get('.cancel-summary').text()).toContain(formatPln(paidBooking.amount))
     expect(postedBodies(CANCEL_PATH)).toHaveLength(0)
 

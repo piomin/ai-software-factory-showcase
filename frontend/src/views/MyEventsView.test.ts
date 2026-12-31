@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import MyEventsView from './MyEventsView.vue'
@@ -94,9 +94,21 @@ function signInAsOrganizer(): void {
   resetAuth()
 }
 
+const hosts: HTMLDivElement[] = []
+
 function mountView(): VueWrapper {
-  return mount(MyEventsView, { global: { plugins: [router] } })
+  // The form and the cancel dialog are teleported dialogs whose keyboard handling lives on `document`.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  return mount(MyEventsView, { attachTo: host, global: { plugins: [router], stubs: { teleport: true } } })
 }
+
+afterEach(() => {
+  for (const host of hosts.splice(0, hosts.length)) {
+    host.remove()
+  }
+})
 
 describe('MyEventsView', () => {
   beforeEach(async () => {
@@ -111,12 +123,12 @@ describe('MyEventsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
     expect(wrapper.find('.event-form').exists()).toBe(false)
 
     await wrapper.get('button.new-event').trigger('click')
 
-    expect(wrapper.get('.event-form h2').text()).toBe('New event')
+    expect(wrapper.get('.dialog-title').text()).toBe('New event')
     expect(wrapper.get<HTMLInputElement>('input[name="name"]').element.value).toBe('')
     expect(wrapper.find('button.save').attributes('disabled')).toBeUndefined()
   })
@@ -147,7 +159,7 @@ describe('MyEventsView', () => {
 
     expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `POST ${CREATE_PATH}`, `GET ${MY_EVENTS_PATH}`])
     expect(wrapper.find('.event-form').exists()).toBe(false)
-    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
   })
 
   it('loads the full event before editing and sends the change to the management endpoint', async () => {
@@ -163,11 +175,11 @@ describe('MyEventsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.get('.event-row button.edit').trigger('click')
+    await wrapper.get('.data-table-row button.edit').trigger('click')
     await flushPromises()
 
     expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `GET ${MANAGEMENT_PATH}`])
-    expect(wrapper.get('.event-form h2').text()).toBe('Edit event')
+    expect(wrapper.get('.dialog-title').text()).toBe('Edit event')
     expect(wrapper.get<HTMLInputElement>('textarea[name="description"]').element.value).toBe(
       'Three days of guitar noise.',
     )
@@ -182,7 +194,7 @@ describe('MyEventsView', () => {
       `PUT ${MANAGEMENT_PATH}`,
       `GET ${MY_EVENTS_PATH}`,
     ])
-    expect(wrapper.get('.event-row .event-name').text()).toBe('Rock Fest II')
+    expect(wrapper.get('.data-table-row .event-name').text()).toBe('Rock Fest II')
   })
 
   it('keeps the list visible while the details of an event cannot be loaded', async () => {
@@ -197,12 +209,12 @@ describe('MyEventsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.get('.event-row button.edit').trigger('click')
+    await wrapper.get('.data-table-row button.edit').trigger('click')
     await flushPromises()
 
     expect(wrapper.get('.edit-load-error').text()).toBe('Event 5 does not belong to you')
     expect(wrapper.find('.event-form').exists()).toBe(false)
-    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
   })
 
   it('opens the cancel dialog from a published row and refreshes the list once cancelled', async () => {
@@ -220,11 +232,11 @@ describe('MyEventsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.get('.event-row button.cancel').trigger('click')
+    await wrapper.get('.data-table-row button.cancel').trigger('click')
     await flushPromises()
 
     expect(wrapper.get('.cancel-dialog .reservation-summary').text()).toContain('will be cancelled')
-    expect(wrapper.find('.event-row').exists()).toBe(true)
+    expect(wrapper.find('.data-table-row').exists()).toBe(true)
 
     await wrapper.get('textarea[name="reason"]').setValue('The venue flooded')
     await wrapper.get('button.confirm').trigger('click')
@@ -232,7 +244,7 @@ describe('MyEventsView', () => {
 
     expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `POST ${CANCEL_PATH}`, `GET ${MY_EVENTS_PATH}`])
     expect(wrapper.find('.event-form').exists()).toBe(false)
-    expect(wrapper.get('.event-row .status').text()).toBe('CANCELLED')
+    expect(wrapper.get('.data-table-row .status').text()).toBe('Cancelled')
   })
 
   it('closes the dialog without cancelling when the organizer keeps the event', async () => {
@@ -241,7 +253,7 @@ describe('MyEventsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.get('.event-row button.cancel').trigger('click')
+    await wrapper.get('.data-table-row button.cancel').trigger('click')
     await flushPromises()
     await wrapper.get('button.dismiss').trigger('click')
 

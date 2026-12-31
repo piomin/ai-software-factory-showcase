@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import EventForm from './EventForm.vue'
@@ -117,8 +117,20 @@ async function fillAndSubmit(wrapper: VueWrapper, fields: Fields): Promise<void>
 }
 
 function mountForm(event: ManagedEvent | null = null): VueWrapper {
-  return mount(EventForm, { props: { event }, global: { plugins: [router] } })
+  // The shared dialog listens on `document`, so the tree has to live inside it for keyboard tests.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  return mount(EventForm, { props: { event }, attachTo: host, global: { plugins: [router], stubs: { teleport: true } } })
 }
+
+const hosts: HTMLDivElement[] = []
+
+afterEach(() => {
+  for (const host of hosts.splice(0, hosts.length)) {
+    host.remove()
+  }
+})
 
 function problem(status: number, detail: string, errors?: Record<string, string>): Reply {
   return { status, body: { title: 'Bad Request', detail, status, ...(errors ? { errors } : {}) } }
@@ -138,7 +150,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { name: '   ' })
 
-    expect(wrapper.get('.name-error').text()).toBe('Name is required')
+    expect(wrapper.get('#event-name-error').text()).toBe('Name is required')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -148,7 +160,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { name: 'a'.repeat(201) })
 
-    expect(wrapper.get('.name-error').text()).toBe('Name must be at most 200 characters')
+    expect(wrapper.get('#event-name-error').text()).toBe('Name must be at most 200 characters')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -158,7 +170,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { name: 'a'.repeat(200) })
 
-    expect(wrapper.find('.name-error').exists()).toBe(false)
+    expect(wrapper.find('#event-name-error').exists()).toBe(false)
     expect(requestedCalls()).toEqual([`POST ${CREATE_PATH}`])
   })
 
@@ -168,7 +180,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { description: 'd'.repeat(4001) })
 
-    expect(wrapper.get('.description-error').text()).toBe('Description must be at most 4000 characters')
+    expect(wrapper.get('#event-description-error').text()).toBe('Description must be at most 4000 characters')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -178,8 +190,8 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { venue: '', city: '' })
 
-    expect(wrapper.get('.venue-error').text()).toBe('Venue is required')
-    expect(wrapper.get('.city-error').text()).toBe('City is required')
+    expect(wrapper.get('#event-venue-error').text()).toBe('Venue is required')
+    expect(wrapper.get('#event-city-error').text()).toBe('City is required')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -189,7 +201,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { startsAt: '' })
 
-    expect(wrapper.get('.starts-at-error').text()).toBe('Date and time are required')
+    expect(wrapper.get('#event-starts-at-error').text()).toBe('Date and time are required')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -199,7 +211,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { startsAt: '2020-01-01T10:00' })
 
-    expect(wrapper.get('.starts-at-error').text()).toBe('The event must start in the future')
+    expect(wrapper.get('#event-starts-at-error').text()).toBe('The event must start in the future')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -209,7 +221,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { price: '-5' })
 
-    expect(wrapper.get('.price-error').text()).toBe('Price must be 0 or more')
+    expect(wrapper.get('#event-price-error').text()).toBe('Price must be 0 or more')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -219,7 +231,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { capacity: '10.5' })
 
-    expect(wrapper.get('.capacity-error').text()).toBe('Capacity must be a whole number')
+    expect(wrapper.get('#event-capacity-error').text()).toBe('Capacity must be a whole number')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -229,7 +241,7 @@ describe('EventForm', () => {
 
     await fillAndSubmit(wrapper, { capacity: '0' })
 
-    expect(wrapper.get('.capacity-error').text()).toBe('Capacity must be at least 1')
+    expect(wrapper.get('#event-capacity-error').text()).toBe('Capacity must be at least 1')
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -239,7 +251,7 @@ describe('EventForm', () => {
 
     await wrapper.get('input[name="name"]').setValue('')
 
-    expect(wrapper.find('.name-error').exists()).toBe(false)
+    expect(wrapper.find('#event-name-error').exists()).toBe(false)
     expect(fetchCalls()).toHaveLength(0)
   })
 
@@ -293,7 +305,7 @@ describe('EventForm', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.find('.starts-at-error').exists()).toBe(false)
+    expect(wrapper.find('#event-starts-at-error').exists()).toBe(false)
     expect(requestedCalls()).toEqual([`PUT ${MANAGEMENT_PATH}`])
     expect(sentPayload()).toMatchObject({ startsAt: '2020-01-01T10:00' })
   })
@@ -305,7 +317,7 @@ describe('EventForm', () => {
     const price = wrapper.get<HTMLInputElement>('input[name="price"]')
     expect(price.attributes('readonly')).toBeDefined()
     expect(price.element.value).toBe('129.99')
-    expect(wrapper.get('.price-hint').text()).toContain('The price is frozen while tickets are sold')
+    expect(wrapper.get('#event-price-hint').text()).toContain('The price is frozen while tickets are sold')
     expect(wrapper.get('input[name="capacity"]').attributes('readonly')).toBeUndefined()
   })
 
@@ -314,7 +326,7 @@ describe('EventForm', () => {
 
     const draftForm = mountForm(draft)
     expect(draftForm.get('input[name="price"]').attributes('readonly')).toBeUndefined()
-    expect(draftForm.find('.price-hint').exists()).toBe(false)
+    expect(draftForm.find('#event-price-hint').exists()).toBe(false)
     draftForm.unmount()
 
     const unpublished = mountForm(publishedInPast)
@@ -343,7 +355,7 @@ describe('EventForm', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.starts-at-error').text()).toBe('An event that starts in the past cannot be published')
+    expect(wrapper.get('#event-starts-at-error').text()).toBe('An event that starts in the past cannot be published')
     expect(wrapper.find('.form-error').exists()).toBe(false)
     expect(wrapper.emitted('saved')).toBeUndefined()
   })
@@ -360,7 +372,7 @@ describe('EventForm', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.capacity-error').text()).toBe('capacity 10 is below the 50 tickets already sold')
+    expect(wrapper.get('#event-capacity-error').text()).toBe('capacity 10 is below the 50 tickets already sold')
     expect(wrapper.emitted('saved')).toBeUndefined()
   })
 
@@ -395,11 +407,52 @@ describe('EventForm', () => {
     expect(wrapper.get('.form-error').text()).toBe('Events are temporarily unavailable')
   })
 
+  it('groups the fields into About, Place and time and Tickets sections', () => {
+    mockEndpoints({})
+    const wrapper = mountForm()
+
+    const legends = wrapper.findAll('.fieldset legend').map((legend) => legend.text())
+    expect(legends).toEqual(['About', 'Place and time', 'Tickets'])
+    expect(wrapper.findAll('.fieldset')).toHaveLength(3)
+  })
+
+  it('previews the poster and the card summary live while the organizer types', async () => {
+    mockEndpoints({})
+    const wrapper = mountForm()
+
+    expect(wrapper.get('.preview-name').text()).toBe('Your event name')
+    expect(wrapper.find('.event-poster').exists()).toBe(true)
+    const before = wrapper.get('.event-poster').attributes('data-variant')
+
+    await wrapper.get('input[name="name"]').setValue('Sunset Jazz Night')
+    await wrapper.get('input[name="startsAt"]').setValue(FUTURE)
+    await wrapper.get('input[name="venue"]').setValue('Blue Note Club')
+    await wrapper.get('input[name="city"]').setValue('Warsaw')
+    await wrapper.get('input[name="price"]').setValue('129.99')
+
+    expect(wrapper.get('.preview-name').text()).toBe('Sunset Jazz Night')
+    expect(wrapper.get('.preview-date').text()).toBe('Wed, 6 May 2099 · 19:00')
+    expect(wrapper.get('.preview-place').text()).toBe('Blue Note Club · Warsaw')
+    expect(wrapper.get('.preview-price').text()).toContain('129,99')
+    // The poster re-draws from the typed name instead of staying a static image.
+    expect(wrapper.get('.event-poster').attributes('data-variant')).not.toBe(before)
+  })
+
   it('closes the form without saving when the organizer cancels', async () => {
     mockEndpoints({})
     const wrapper = mountForm(draft)
 
     await wrapper.get('button.close').trigger('click')
+
+    expect(wrapper.emitted('closed')).toHaveLength(1)
+    expect(fetchCalls()).toHaveLength(0)
+  })
+
+  it('closes the form without saving on Escape, like the shared dialog promises', async () => {
+    mockEndpoints({})
+    const wrapper = mountForm(draft)
+
+    await wrapper.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
 
     expect(wrapper.emitted('closed')).toHaveLength(1)
     expect(fetchCalls()).toHaveLength(0)

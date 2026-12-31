@@ -33,6 +33,10 @@
  * tabindex: Tab lands on exactly one seat and never has to cross every seat on the way to the summary;
  * arrow keys move the focus between free seats (gaps skipped), Home/End go to the first/last free seat
  * of the row and Enter/Space toggle the seat in focus (req 3.4).
+ * While the reservation request is in flight the button says "Reserving..." instead of "Reserve
+ * seats" and is marked busy, and the whole screen is locked for editing: a repeated click reaches
+ * neither the API nor the composable, and seat clicks, the per-seat remove controls and "Clear all"
+ * are ignored so the payload cannot change under the request (4.6/8.3).
  * On large plans (more than 20 rows across all sectors) a jump control above the map offers a sector
  * and a row select plus a "Go" action that scrolls the sector's own scroll container to the row and
  * moves the roving focus to its first seat; smaller plans never show it (req 3.3).
@@ -84,6 +88,7 @@ const {
   total,
   canReserve,
   reserveDisabledReason,
+  reserveButtonLabel,
   limitWarning,
   reserving,
   reserveError,
@@ -355,13 +360,16 @@ function unavailableLabel(seat: { sectorName: string; row: string; number: numbe
   return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number} (${seat.status})`
 }
 
-/** A seat is only clickable while it is free and the event can still be booked (1.6). */
+/**
+ * A seat is clickable only while it is free and the event can still be booked (1.6); it is locked
+ * while a reservation is in flight so the selection cannot change under the running request (4.6/8.3).
+ */
 function seatDisabled(seat: Seat): boolean {
-  return seat.status !== 'FREE' || notBookableMessage.value !== ''
+  return seat.status !== 'FREE' || notBookableMessage.value !== '' || reserving.value
 }
 
 function onSeatClick(seat: Seat): void {
-  if (notBookableMessage.value !== '') {
+  if (notBookableMessage.value !== '' || reserving.value) {
     return
   }
   const wasSelected = isSelectedSeat(seat.id)
@@ -467,6 +475,9 @@ function navigationKey(key: string): SeatNavigationKey | null {
 
 /** "Clear all" in the summary panel; announced like every other selection change (2.x). */
 function onClearAll(): void {
+  if (reserving.value) {
+    return
+  }
   clearSelection()
   announcement.value = 'Selection cleared'
 }
@@ -491,8 +502,13 @@ function clearInspectedSeat(): void {
   inspectedSeat.value = null
 }
 
+/**
+ * Places the reservation and shows the confirmation. A click while a reservation is already in flight
+ * is ignored, so the busy button can never fire a second request (4.6/8.3); the button label shown in
+ * the template comes from the composable and carries the busy wording meanwhile.
+ */
 async function onReserve(): Promise<void> {
-  if (notBookableMessage.value !== '') {
+  if (notBookableMessage.value !== '' || reserving.value) {
     return
   }
   const placed = await reserve()
@@ -637,6 +653,7 @@ async function onReserve(): Promise<void> {
               <button
                 class="remove-seat"
                 type="button"
+                :disabled="reserving"
                 :aria-label="`Remove ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}`"
                 @click="onRemoveSeat(seat.seatId)"
               >
@@ -645,7 +662,13 @@ async function onReserve(): Promise<void> {
             </template>
 
             <template #below-seats>
-              <button v-if="selectedSeats.length > 0" class="clear-all" type="button" @click="onClearAll">
+              <button
+                v-if="selectedSeats.length > 0"
+                class="clear-all"
+                type="button"
+                :disabled="reserving"
+                @click="onClearAll"
+              >
                 Clear all
               </button>
             </template>
@@ -659,9 +682,10 @@ async function onReserve(): Promise<void> {
                     class="reserve"
                     type="button"
                     :disabled="!canReserve || reserving"
+                    :aria-busy="reserving ? 'true' : undefined"
                     @click="onReserve"
                   >
-                    Reserve seats
+                    {{ reserveButtonLabel }}
                   </button>
                   <p v-if="!canReserve || reserving" class="reserve-reason">{{ reserveDisabledReason }}</p>
                 </div>

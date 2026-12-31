@@ -15,6 +15,14 @@
  * The screen is drawn as a paper ticket (req 7.2 of #260): a `TicketStub` with an `EventPoster`
  * thumbnail, dates and status only through the shared #263 formatters, and a countdown that is
  * prominent on the coupon and switches to an emphasised style once under two minutes are left.
+ *
+ * The card form is laid out as one (req 7.3 of #260, issue #297): the card number groups into
+ * 4-4-4-4 blocks while typing but only as a display format - `card.cardNumber` keeps the plain
+ * digits, so the request body is byte-identical to what it was before; expiry and CVV share a
+ * row. A DECLINED answer keeps every field filled and puts the reason into an inline `Alert`
+ * right above the fields (req 7.4). An accepted payment is the moment: the ticket settles and a
+ * PAID stamp presses in over `--motion-payment-success` (1.5s max, instant under
+ * `prefers-reduced-motion`), and the way to the tickets page is one obvious link away (req 7.5).
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -30,9 +38,15 @@ import {
 } from '../api/bookings'
 import { fetchEvent } from '../api/events'
 import CancelBookingDialog from '../components/CancelBookingDialog.vue'
+import Alert from '../components/ui/Alert.vue'
+import BaseButton from '../components/ui/BaseButton.vue'
+import BaseIcon from '../components/ui/BaseIcon.vue'
 import EventPoster from '../components/ui/EventPoster.vue'
+import FormField from '../components/ui/FormField.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import TextInput from '../components/ui/TextInput.vue'
 import TicketStub from '../components/ui/TicketStub.vue'
+import { cardDigits, groupCardNumber } from '../utils/cardNumber'
 import { formatEventDate, formatPln, formatTimeOfDay, MISSING_TEXT } from '../utils/format'
 import { formatCountdown, parseUtcDateTime, remainingMs } from '../utils/utcTime'
 
@@ -58,6 +72,8 @@ const paying = ref(false)
 const paymentSubmitted = ref(false)
 const paymentError = ref<string | null>(null)
 const acceptedCard = ref<string | null>(null)
+/** True from the instant this screen saw an accepted payment - drives the ticket-stamp moment. */
+const paymentCelebrated = ref(false)
 const cancelling = ref(false)
 const nowEpochMs = ref(Date.now())
 
@@ -184,6 +200,25 @@ function isMissing(field: keyof CardDetails): boolean {
   return paymentSubmitted.value && missingFields.value.includes(field)
 }
 
+const REQUIRED_ERROR: Record<keyof CardDetails, string> = {
+  cardNumber: 'Card number is required',
+  holderName: 'Card holder is required',
+  expiry: 'Expiry date is required',
+  cvv: 'CVV is required',
+}
+
+/** The message a field shows once a submit has been attempted on it, `null` while it is fine. */
+function errorFor(field: keyof CardDetails): string | null {
+  return isMissing(field) ? REQUIRED_ERROR[field] : null
+}
+
+/** The card number as typed, with spaces every four digits - display only, never submitted. */
+const groupedCardNumber = computed(() => groupCardNumber(card.value.cardNumber))
+
+function onCardNumberInput(typed: string): void {
+  card.value.cardNumber = cardDigits(typed)
+}
+
 /**
  * Posts the card once. A DECLINED answer is not an exception: the form stays filled and editable,
  * the returned reason is shown, and pressing pay again sends the next attempt (req 1.3).
@@ -210,6 +245,7 @@ async function onPay(): Promise<void> {
       return
     }
     acceptedCard.value = result.cardLast4
+    paymentCelebrated.value = true
     stopCountdown()
     markPaid()
     await reloadBooking()
@@ -271,41 +307,52 @@ function onCancelled(cancelled: Booking): void {
     <p v-else-if="errorMessage" class="error load-error" role="alert">{{ errorMessage }}</p>
 
     <template v-else-if="booking">
-      <TicketStub orientation="horizontal" class="reservation-ticket">
-        <div class="ticket-head">
-          <EventPoster :event-id="String(booking.eventId)" :name="eventName" size="thumbnail" />
-          <h3 class="event-name">{{ eventName }}</h3>
-        </div>
+      <TicketStub
+        orientation="horizontal"
+        class="reservation-ticket"
+        :class="{ 'is-paid': paymentCelebrated }"
+      >
+        <div class="ticket-main">
+          <div class="ticket-head">
+            <EventPoster :event-id="String(booking.eventId)" :name="eventName" size="thumbnail" />
+            <h3 class="event-name">{{ eventName }}</h3>
+          </div>
 
-        <dl class="reservation-details">
-          <dt>Reservation number</dt>
-          <dd class="booking-id">{{ booking.id }}</dd>
-          <template v-if="hasSeats">
-            <dt>Seats</dt>
-            <dd>
-              <ul class="booking-seats">
-                <li v-for="seat in seats" :key="seat.seatId" class="booking-seat">
-                  <span class="booking-seat-sector">{{ seat.sectorName }}</span>
-                  <span class="booking-seat-row">Row {{ seat.row }}</span>
-                  <span class="booking-seat-number">Seat {{ seat.number }}</span>
-                </li>
-              </ul>
+          <dl class="reservation-details">
+            <dt>Reservation number</dt>
+            <dd class="booking-id">{{ booking.id }}</dd>
+            <template v-if="hasSeats">
+              <dt>Seats</dt>
+              <dd>
+                <ul class="booking-seats">
+                  <li v-for="seat in seats" :key="seat.seatId" class="booking-seat">
+                    <span class="booking-seat-sector">{{ seat.sectorName }}</span>
+                    <span class="booking-seat-row">Row {{ seat.row }}</span>
+                    <span class="booking-seat-number">Seat {{ seat.number }}</span>
+                  </li>
+                </ul>
+              </dd>
+            </template>
+            <template v-else>
+              <dt>Tickets</dt>
+              <dd class="booking-tickets">{{ booking.tickets }}</dd>
+            </template>
+            <dt>Pay by</dt>
+            <dd class="booking-expires">
+              <span
+                v-if="countdown !== null"
+                class="booking-countdown"
+                :class="{ 'is-urgent': countdownUrgent }"
+              >{{ countdown }}</span>
+              <span v-else>{{ formatExpiry(booking.expiresAt) }}</span>
             </dd>
-          </template>
-          <template v-else>
-            <dt>Tickets</dt>
-            <dd class="booking-tickets">{{ booking.tickets }}</dd>
-          </template>
-          <dt>Pay by</dt>
-          <dd class="booking-expires">
-            <span
-              v-if="countdown !== null"
-              class="booking-countdown"
-              :class="{ 'is-urgent': countdownUrgent }"
-            >{{ countdown }}</span>
-            <span v-else>{{ formatExpiry(booking.expiresAt) }}</span>
-          </dd>
-        </dl>
+          </dl>
+
+          <span v-if="paymentCelebrated" class="paid-stamp" aria-hidden="true">
+            <BaseIcon name="check" :size="20" />
+            Paid
+          </span>
+        </div>
 
         <template #stub>
           <p class="stub-caption">Amount</p>
@@ -316,71 +363,63 @@ function onCancelled(cancelled: Booking): void {
         </template>
       </TicketStub>
 
-      <p v-if="acceptedCard !== null" class="success payment-confirmed" role="status">
+      <Alert v-if="acceptedCard !== null" variant="success" class="payment-confirmed">
         Payment accepted, card ending {{ acceptedCard }}.
-      </p>
+      </Alert>
 
       <form v-if="payable" class="payment-form" @submit.prevent="onPay">
         <h3>Pay {{ formatPln(booking.amount) }}</h3>
 
-        <p v-if="paymentError !== null" class="error payment-error" role="alert">{{ paymentError }}</p>
+        <Alert v-if="paymentError !== null" variant="danger" class="payment-error">
+          {{ paymentError }}
+        </Alert>
 
-        <div class="field">
-          <label for="card-number">Card number</label>
-          <input
-            id="card-number"
-            v-model="card.cardNumber"
+        <FormField label="Card number" :error="errorFor('cardNumber')">
+          <TextInput
             class="card-number"
             name="cardNumber"
-            type="text"
             autocomplete="cc-number"
             inputmode="numeric"
+            :model-value="groupedCardNumber"
+            @update:model-value="onCardNumberInput"
           />
-          <p v-if="isMissing('cardNumber')" class="error field-error">Card number is required</p>
-        </div>
+        </FormField>
 
-        <div class="field">
-          <label for="card-holder">Card holder</label>
-          <input
-            id="card-holder"
-            v-model="card.holderName"
+        <FormField label="Card holder" :error="errorFor('holderName')">
+          <TextInput
             class="card-holder"
             name="holderName"
-            type="text"
             autocomplete="cc-name"
+            v-model="card.holderName"
           />
-          <p v-if="isMissing('holderName')" class="error field-error">Card holder is required</p>
+        </FormField>
+
+        <div class="card-row">
+          <FormField label="Expiry (MM/YY)" :error="errorFor('expiry')">
+            <TextInput
+              class="card-expiry"
+              name="expiry"
+              autocomplete="cc-exp"
+              placeholder="MM/YY"
+              v-model="card.expiry"
+            />
+          </FormField>
+
+          <FormField label="CVV" :error="errorFor('cvv')">
+            <TextInput
+              class="card-cvv"
+              name="cvv"
+              type="password"
+              autocomplete="cc-csc"
+              inputmode="numeric"
+              v-model="card.cvv"
+            />
+          </FormField>
         </div>
 
-        <div class="field">
-          <label for="card-expiry">Expiry (MM/YY)</label>
-          <input
-            id="card-expiry"
-            v-model="card.expiry"
-            class="card-expiry"
-            name="expiry"
-            type="text"
-            autocomplete="cc-exp"
-            placeholder="MM/YY"
-          />
-          <p v-if="isMissing('expiry')" class="error field-error">Expiry date is required</p>
-        </div>
-
-        <div class="field">
-          <label for="card-cvv">CVV</label>
-          <input
-            id="card-cvv"
-            v-model="card.cvv"
-            class="card-cvv"
-            name="cvv"
-            type="password"
-            autocomplete="cc-csc"
-            inputmode="numeric"
-          />
-          <p v-if="isMissing('cvv')" class="error field-error">CVV is required</p>
-        </div>
-
-        <button type="submit" class="pay" :disabled="paying">Pay now</button>
+        <BaseButton class="pay" type="submit" variant="primary" :pending="paying">
+          Pay now
+        </BaseButton>
       </form>
 
       <button
@@ -414,10 +453,6 @@ function onCancelled(cancelled: Booking): void {
 
 <style scoped>
 /* The shell (#279) sizes the column from route meta, so no page max-width here. */
-.reservation-ticket {
-  margin-bottom: var(--space-l);
-}
-
 .ticket-head {
   align-items: center;
   display: flex;
@@ -486,36 +521,33 @@ function onCancelled(cancelled: Booking): void {
   margin: var(--space-2xs) 0 0;
 }
 
+/* The card form (req 7.3): number and holder across the column, expiry and CVV sharing a row. */
 .payment-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-s);
   border-top: 1px solid var(--color-border-control);
   padding-top: var(--space-m);
   margin-bottom: var(--space-m);
 }
 
 .payment-form h3 {
-  margin: 0 0 var(--space-2xs);
+  margin: 0;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2xs);
+.card-row {
+  display: grid;
+  gap: var(--space-m);
+  grid-template-columns: 1fr 1fr;
 }
 
-.field input {
-  padding: var(--space-2xs);
-}
-
-.pay,
-.cancel-booking {
-  cursor: pointer;
+.payment-form .pay {
   align-self: flex-start;
 }
 
 .cancel-booking {
+  cursor: pointer;
+  align-self: flex-start;
   margin-bottom: var(--space-m);
 }
 
@@ -523,7 +555,99 @@ function onCancelled(cancelled: Booking): void {
   color: var(--color-danger);
 }
 
-.success {
-  color: var(--color-success);
+/* The success moment (req 7.5): the issued reservation settles and the PAID stamp presses in.
+   Both run exactly one --motion-payment-success (1.5s), so the whole moment never runs longer. */
+.reservation-ticket {
+  margin-bottom: var(--space-l);
+}
+
+.reservation-ticket.is-paid {
+  animation: reservation-issued var(--motion-payment-success) var(--easing-entrance);
+}
+
+.ticket-main {
+  position: relative;
+}
+
+.paid-stamp {
+  align-items: center;
+  border: 3px solid var(--color-background);
+  border-radius: var(--radius-s);
+  color: var(--color-background);
+  display: flex;
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  font-weight: 700;
+  gap: var(--space-2xs);
+  left: 50%;
+  padding: var(--space-2xs) var(--space-m);
+  pointer-events: none;
+  position: absolute;
+  text-transform: uppercase;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  animation: paid-stamp-pressed var(--motion-payment-success) var(--easing-exit);
+}
+
+@keyframes reservation-issued {
+  0% {
+    transform: translateY(var(--space-s)) scale(0.97);
+  }
+
+  55% {
+    transform: translateY(calc(var(--space-3xs) * -1)) scale(1.01);
+  }
+
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes paid-stamp-pressed {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-8deg) scale(2.2);
+  }
+
+  60% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-8deg) scale(0.94);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-8deg) scale(1);
+  }
+}
+
+/* Reduced motion: the same finished moment appears instantly, with nothing in between (req 7.5). */
+@media (prefers-reduced-motion: reduce) {
+  .reservation-ticket.is-paid,
+  .paid-stamp {
+    animation: none;
+  }
+}
+
+/* The way to the tickets (req 7.5): a clear call-to-action, not a stray text link. */
+.my-tickets-link {
+  background-color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-background);
+  display: inline-block;
+  font-weight: 600;
+  margin-bottom: var(--space-m);
+  padding: var(--space-xs) var(--space-m);
+  text-decoration: none;
+}
+
+.my-tickets-link:hover {
+  filter: brightness(1.12);
+}
+
+.my-tickets-link:focus-visible {
+  outline: 3px solid var(--color-text);
+  outline-offset: 2px;
 }
 </style>

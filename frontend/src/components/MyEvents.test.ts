@@ -132,7 +132,7 @@ describe('MyEvents', () => {
     await router.replace('/')
   })
 
-  it('renders status, sold and available tickets in the order the API returned them', async () => {
+  it('renders badged statuses, posters and formatted dates in the order the API returned them', async () => {
     signInAsOrganizer()
     mockEndpoints({
       [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published, cancelled, finished] },
@@ -141,18 +141,38 @@ describe('MyEvents', () => {
     const wrapper = mountEvents()
     await flushPromises()
 
-    const rows = wrapper.findAll('.event-row')
+    const rows = wrapper.findAll('.data-table-row')
     expect(rows).toHaveLength(4)
     expect(rows.map((row) => row.find('.status').text())).toEqual([
-      'DRAFT',
-      'PUBLISHED',
-      'CANCELLED',
-      'FINISHED',
+      'Draft',
+      'Published',
+      'Cancelled',
+      'Finished',
     ])
     expect(rows.map((row) => row.find('.sold').text())).toEqual(['0', '50', '30', '60'])
     expect(rows.map((row) => row.find('.available').text())).toEqual(['1000', '150', '0', '0'])
     expect(rows[1]?.find('.event-name').text()).toBe('Jazz Evening')
-    expect(rows[1]?.find('.date').text()).toBe('2025-08-02T19:00')
+    expect(rows[1]?.find('.date').text()).toBe('Sat, 2 August 2025 · 19:00')
+    expect(rows[1]?.find('.date').text()).not.toContain(published.startsAt)
+    // Every row carries the kit poster thumbnail and a StatusBadge pill, not the raw enum.
+    expect(rows.map((row) => row.findAll('.event-poster').length)).toEqual([1, 1, 1, 1])
+    expect(rows.every((row) => row.get('.status').classes().includes('status-badge'))).toBe(true)
+    expect(rows[1]?.get('.event-poster').attributes('data-size')).toBe('thumbnail')
+  })
+
+  it('draws the sold share as a capacity bar that never divides by zero', async () => {
+    signInAsOrganizer()
+    const withoutCapacity: OwnedEvent = { ...published, id: 8, capacity: 0, availableTickets: 0, soldTickets: 0 }
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [published, withoutCapacity] } })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    const [filled, empty] = wrapper.findAll('.data-table-row')
+    expect(filled?.get('.capacity-bar-fill').attributes('style')).toContain('width: 25%')
+    expect(filled?.get('.capacity-bar').attributes('aria-label')).toBe('50 of 200 tickets sold')
+    expect(empty?.get('.capacity-bar-fill').attributes('style')).toContain('width: 0%')
+    expect(empty?.get('.capacity-bar-fill').attributes('style')).not.toContain('NaN')
   })
 
   it('shows the cancellation reason of a cancelled event and offers no action on it', async () => {
@@ -163,7 +183,7 @@ describe('MyEvents', () => {
     await flushPromises()
 
     expect(wrapper.get('.cancel-reason').text()).toBe('The venue flooded')
-    expect(wrapper.get('.event-row').findAll('button')).toHaveLength(0)
+    expect(wrapper.get('.data-table-row').findAll('button')).toHaveLength(0)
   })
 
   it('offers no action on a finished event', async () => {
@@ -174,7 +194,7 @@ describe('MyEvents', () => {
     await flushPromises()
 
     expect(wrapper.get('.no-actions').text()).toBe('No actions')
-    expect(wrapper.get('.event-row').findAll('button')).toHaveLength(0)
+    expect(wrapper.get('.data-table-row').findAll('button')).toHaveLength(0)
   })
 
   it('offers edit, publish and delete on a draft and edit and cancel on a published event', async () => {
@@ -184,7 +204,7 @@ describe('MyEvents', () => {
     const wrapper = mountEvents()
     await flushPromises()
 
-    const [draftRow, publishedRow] = wrapper.findAll('.event-row')
+    const [draftRow, publishedRow] = wrapper.findAll('.data-table-row')
     expect(draftRow?.findAll('button').map((button) => button.text())).toEqual([
       'Edit',
       'Publish',
@@ -204,7 +224,7 @@ describe('MyEvents', () => {
     const wrapper = mountEvents()
     await flushPromises()
 
-    const rows = wrapper.findAll('.event-row')
+    const rows = wrapper.findAll('.data-table-row')
     expect(rows[1]?.get('.check-in').attributes('href')).toBe('/my-events/4/check-in')
     expect(rows[1]?.get('.check-in').text()).toBe('Check-in')
     expect(rows[0]?.find('.check-in').exists()).toBe(false)
@@ -219,7 +239,7 @@ describe('MyEvents', () => {
     const wrapper = mountEvents({ onEdit: vi.fn(), onCancel: vi.fn() })
     await flushPromises()
 
-    const [draftRow, publishedRow] = wrapper.findAll('.event-row')
+    const [draftRow, publishedRow] = wrapper.findAll('.data-table-row')
     expect(draftRow?.get('button.edit').attributes('disabled')).toBeUndefined()
     expect(publishedRow?.get('button.cancel').attributes('disabled')).toBeUndefined()
 
@@ -251,7 +271,7 @@ describe('MyEvents', () => {
       `POST ${PUBLISH_PATH}`,
       `GET ${MY_EVENTS_PATH}`,
     ])
-    expect(wrapper.get('.status').text()).toBe('PUBLISHED')
+    expect(wrapper.get('.status').text()).toBe('Published')
     expect(wrapper.find('button.publish').exists()).toBe(false)
     expect(wrapper.find('.action-error').exists()).toBe(false)
   })
@@ -274,7 +294,7 @@ describe('MyEvents', () => {
 
     expect(wrapper.get('.action-error').text()).toBe('An event that starts in the past cannot be published')
     expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `POST ${PUBLISH_PATH}`])
-    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
   })
 
   it('deletes a draft through the API client and reloads the list', async () => {
@@ -321,7 +341,7 @@ describe('MyEvents', () => {
     await flushPromises()
 
     expect(wrapper.get('.action-error').text()).toBe('Tickets were already sold - cancel the event instead')
-    expect(wrapper.findAll('.event-row')).toHaveLength(1)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
   })
 
   it('shows the availability fallback when the list cannot be loaded', async () => {
@@ -334,7 +354,7 @@ describe('MyEvents', () => {
     await flushPromises()
 
     expect(wrapper.get('.load-error').text()).toBe('Events are temporarily unavailable')
-    expect(wrapper.find('.event-row').exists()).toBe(false)
+    expect(wrapper.find('.data-table-row').exists()).toBe(false)
     expect(wrapper.find('.empty').exists()).toBe(false)
   })
 

@@ -103,7 +103,7 @@ describe('ProfileView', () => {
     await wrapper.get('form.password-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.password-error').text()).toBe('New password must be at least 8 characters')
+    expect(wrapper.get('.password-section .field-error').text()).toBe('New password must be at least 8 characters')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
   })
 
@@ -119,7 +119,7 @@ describe('ProfileView', () => {
     await wrapper.get('form.password-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.password-error').text()).toBe('Passwords do not match')
+    expect(wrapper.get('.password-section .field-error').text()).toBe('Passwords do not match')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
   })
 
@@ -142,8 +142,8 @@ describe('ProfileView', () => {
     await flushPromises()
 
     expect(requests()).toContain('PUT /api/accounts/me/password')
-    expect(wrapper.get('.password-error').text()).toBe('Current password is not correct')
-    expect(wrapper.find('.password-saved').exists()).toBe(false)
+    expect(wrapper.get('.password-section .field-error').text()).toBe('Current password is not correct')
+    expect(wrapper.find('.password-section .password-saved').exists()).toBe(false)
   })
 
   it('changes the password on the server once the input is valid', async () => {
@@ -162,9 +162,9 @@ describe('ProfileView', () => {
     await flushPromises()
 
     expect(requests()).toContain('PUT /api/accounts/me/password')
-    expect(wrapper.get('.password-saved').text()).toBe('Password updated')
+    expect(wrapper.get('.password-section .password-saved').text()).toBe('Password updated')
     expect((wrapper.get('#currentPassword').element as HTMLInputElement).value).toBe('')
-    expect(wrapper.find('.password-error').exists()).toBe(false)
+    expect(wrapper.find('.password-section .field-error').exists()).toBe(false)
   })
 
   it('refuses a blank display name without calling fetch', async () => {
@@ -178,7 +178,7 @@ describe('ProfileView', () => {
     await wrapper.get('form.display-name-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.name-error').text()).toBe('Display name is required')
+    expect(wrapper.get('.name-section .field-error').text()).toBe('Display name is required')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
   })
 
@@ -193,7 +193,7 @@ describe('ProfileView', () => {
     await wrapper.get('form.display-name-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.name-error').text()).toBe('Display name must be at most 80 characters')
+    expect(wrapper.get('.name-section .field-error').text()).toBe('Display name must be at most 80 characters')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
   })
 
@@ -215,7 +215,7 @@ describe('ProfileView', () => {
 
     expect(requests()).toContain('PATCH /api/accounts/me')
     expect(wrapper.get('.account-details .display-name').text()).toBe('Ada L.')
-    expect(wrapper.get('.name-saved').text()).toBe('Display name updated')
+    expect(wrapper.get('.name-section .name-saved').text()).toBe('Display name updated')
     expect(header.get('.display-name').text()).toBe('Ada L.')
     expect(useAuth().profile.value).toEqual(renamed)
     expect(sessionStorage.getItem(PROFILE_KEY)).toBe(JSON.stringify(renamed))
@@ -240,8 +240,26 @@ describe('ProfileView', () => {
     await wrapper.get('form.display-name-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.name-error').text()).toBe('displayName must not be blank')
-    expect(wrapper.find('.name-saved').exists()).toBe(false)
+    expect(wrapper.get('.name-section .field-error').text()).toBe('displayName must not be blank')
+    expect(wrapper.find('.name-section .name-saved').exists()).toBe(false)
     expect(useAuth().profile.value).toEqual(profile)
+  })
+
+  it('shows the password rules before any submit and offers a toggle on every password field (9.3)', async () => {
+    await signInAtProfile()
+    mockEndpoints({ 'GET /api/accounts/me': { status: 200, body: profile } })
+
+    const wrapper = mountProfile()
+    await flushPromises()
+
+    expect(wrapper.get('#newPassword-hint').text()).toContain('8 characters')
+    expect(wrapper.find('.password-section .field-error').exists()).toBe(false)
+
+    const toggles = wrapper.findAll('.password-section [data-testid="password-toggle"]')
+    expect(toggles).toHaveLength(3)
+    const newPassword = wrapper.get('#newPassword')
+    expect(newPassword.attributes('type')).toBe('password')
+    await toggles[1]?.trigger('click')
+    expect(newPassword.attributes('type')).toBe('text')
   })
 })

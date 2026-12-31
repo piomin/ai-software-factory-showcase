@@ -23,8 +23,8 @@ declare module 'vue-router' {
 
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'events', component: EventListView, meta: { title: 'Events', layout: 'wide' } },
-  { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { title: 'Log in', layout: 'narrow' } },
-  { path: '/register', name: 'register', component: () => import('./views/RegisterView.vue'), meta: { title: 'Register', layout: 'narrow' } },
+  { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { title: 'Log in', layout: 'wide' } },
+  { path: '/register', name: 'register', component: () => import('./views/RegisterView.vue'), meta: { title: 'Register', layout: 'wide' } },
   {
     path: '/profile',
     name: 'profile',

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import CancelEventDialog from './CancelEventDialog.vue'
@@ -73,9 +73,21 @@ function cancelBodies(): string[] {
   return fetchCalls().map((call) => String((call[1] as RequestInit).body))
 }
 
+const hosts: HTMLDivElement[] = []
+
 function mountDialog(target: CancellableEvent = event): VueWrapper {
-  return mount(CancelEventDialog, { props: { event: target }, global: { plugins: [router] } })
+  // The shared dialog listens on `document`, so the tree has to live inside it for keyboard tests.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  return mount(CancelEventDialog, { props: { event: target }, attachTo: host, global: { plugins: [router], stubs: { teleport: true } } })
 }
+
+afterEach(() => {
+  for (const host of hosts.splice(0, hosts.length)) {
+    host.remove()
+  }
+})
 
 async function typeReason(wrapper: VueWrapper, reason: string): Promise<void> {
   await wrapper.get('textarea[name="reason"]').setValue(reason)
@@ -121,7 +133,7 @@ describe('CancelEventDialog', () => {
 
     await confirm(wrapper)
 
-    expect(wrapper.get('.reason-error').text()).toBe('reason is required')
+    expect(wrapper.get('#cancel-reason-error').text()).toBe('reason is required')
     expect(fetchCalls()).toHaveLength(0)
     expect(wrapper.emitted('cancelled')).toBeUndefined()
   })
@@ -218,6 +230,26 @@ describe('CancelEventDialog', () => {
     await wrapper.get('button.dismiss').trigger('click')
 
     expect(wrapper.emitted('closed')).toHaveLength(1)
+    expect(fetchCalls()).toHaveLength(0)
+  })
+
+  it('opens as a labelled modal on the shared dialog shell', () => {
+    mockEndpoints({})
+    const wrapper = mountDialog()
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.attributes('aria-modal')).toBe('true')
+    expect(wrapper.get('.dialog-title').text()).toBe('Cancel Jazz Evening')
+  })
+
+  it('Escape dismisses the dialog without cancelling', async () => {
+    mockEndpoints({})
+    const wrapper = mountDialog()
+
+    await wrapper.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+
+    expect(wrapper.emitted('closed')).toHaveLength(1)
+    expect(wrapper.emitted('cancelled')).toBeUndefined()
     expect(fetchCalls()).toHaveLength(0)
   })
 })

@@ -258,6 +258,32 @@ describe('useAuth', () => {
     expect(sessionStorage.getItem(ROLE_KEY)).toBeNull()
   })
 
+  it('removes every persisted seat selection on logout but leaves other keys alone (5.2)', async () => {
+    await signIn()
+    sessionStorage.setItem('seat-selection:7', '[101,102]')
+    sessionStorage.setItem('seat-selection:9', '[103]')
+    sessionStorage.setItem('some.other.key', 'keep-me')
+
+    mockResponse(204, null, true)
+    await useAuth().logout()
+
+    expect(sessionStorage.getItem('seat-selection:7')).toBeNull()
+    expect(sessionStorage.getItem('seat-selection:9')).toBeNull()
+    expect(sessionStorage.getItem('some.other.key')).toBe('keep-me')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
+  it('keeps the persisted seat selection when a call answers 401, so it survives the re-login round-trip', async () => {
+    await signIn()
+    sessionStorage.setItem('seat-selection:7', '[101,102]')
+
+    mockResponse(401, { title: 'Unauthorized', detail: 'Token expired', status: 401 })
+    await expect(fetchBooking(42)).rejects.toThrow('Token expired')
+
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[101,102]')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
   it('loads and persists the profile', async () => {
     await signIn()
     mockResponse(200, profile)

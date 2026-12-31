@@ -31,4 +31,13 @@ describe('ticketQrSvg', () => {
   it('refuses an empty code instead of rendering a scannable nothing', () => {
     expect(() => ticketQrSvg('')).toThrow()
   })
+
+  it('frames the symbol in a four-module white quiet zone without touching the payload', () => {
+    const svg = ticketQrSvg('TKT-9f2c-4a71')
+
+    // Same code, same symbol as #214 - only the white margin around it grew (req 8.2 of #260).
+    expect(svg).toContain('viewBox="-4 -4 ')
+    expect(svg).toMatch(/<rect x="-4" y="-4"[\s\S]*fill="#ffffff"/u)
+    expect(svg).toContain('fill="#000000"')
+  })
 })
