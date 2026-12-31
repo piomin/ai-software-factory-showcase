@@ -431,7 +431,7 @@ describe('SeatMap', () => {
     expect(callsTo('GET', SEATS_PATH)).toBe(1)
   })
 
-  it('drops the conflicting seats and reloads the map when the booking answers 409', async () => {
+  it('names the conflicting seats next to the reserve button on a 409, keeps the rest and allows an immediate retry', async () => {
     await signInAtSeatMap()
     mockEndpoints({
       [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
@@ -455,21 +455,88 @@ describe('SeatMap', () => {
     const free = wrapper.findAll('.seat--free')
     await free[0]?.trigger('click')
     await free[1]?.trigger('click')
+    await free[2]?.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(3)
+    expect(normalize(wrapper.get('.total').text())).toContain('150,00 zł')
 
     vi.mocked(globalThis.fetch).mockClear()
     await wrapper.get('button.reserve').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
-    const unavailable = wrapper.findAll('.unavailable-seat').map((li) => normalize(li.text()))
+    const summary = wrapper.get('aside.summary')
+    expect(summary.find('button.reserve').exists()).toBe(true)
+    expect(summary.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
+    const unavailable = summary.findAll('.unavailable-seat').map((li) => normalize(li.text()))
     expect(unavailable).toHaveLength(2)
     expect(unavailable.join(' ')).toContain('Standard, Row A, Seat 1')
     expect(unavailable.join(' ')).toContain('Standard, Row A, Seat 2')
-    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(summary.find('.lost-seat').exists()).toBe(false)
+
+    const kept = wrapper.findAll('.selected-seat')
+    expect(kept).toHaveLength(1)
+    expect(kept[0]?.text()).toContain('Seat 3')
+    expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+    const spoken = normalize(wrapper.get('.selection-announcement').text())
+    expect(spoken).toContain('Standard, Row A, Seat 1')
+    expect(spoken).toContain('Standard, Row A, Seat 2')
+    expect(spoken).toContain('New total')
+
+    expect(wrapper.get('button.reserve').attributes('disabled')).toBeUndefined()
     expect(callsTo('POST', BOOKINGS_PATH)).toBe(1)
     expect(callsTo('GET', SEATS_PATH)).toBe(1)
+
+    mockEndpoints({
+      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
+    })
+    vi.mocked(globalThis.fetch).mockClear()
+    await wrapper.get('button.reserve').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(callsTo('POST', BOOKINGS_PATH)).toBe(1)
+    expect(wrapper.find('.confirmation').exists()).toBe(true)
+  })
+
+  it('names a selected seat that became SOLD when a reload prunes the selection', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+
+    const takenSeats: SeatMapDto = {
+      ...seatMap(),
+      seats: seatMap().seats.map((s) => (s.id === 102 ? { ...s, status: 'SOLD' as const } : s)),
+    }
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: takenSeats } })
+    await wrapper.get('button.refresh').trigger('click')
+    await flushPromises()
+
+    const kept = wrapper.findAll('.selected-seat')
+    expect(kept).toHaveLength(1)
+    expect(kept[0]?.text()).toContain('Seat 1')
+    expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+
+    const summary = wrapper.get('aside.summary')
+    const lost = summary.findAll('.lost-seat')
+    expect(lost).toHaveLength(1)
+    expect(lost[0]?.text()).toContain('Standard, Row A, Seat 2')
+    expect(lost[0]?.text()).toContain('(SOLD)')
+    expect(summary.find('.reserve-error').exists()).toBe(false)
+    expect(summary.find('.unavailable-seat').exists()).toBe(false)
+
+    const spoken = normalize(wrapper.get('.selection-announcement').text())
+    expect(spoken).toContain('Standard, Row A, Seat 2')
+    expect(spoken).toContain('New total')
   })
 
   it('keeps the rendered seats while a refresh is pending and focus and selection after it succeeds', async () => {
@@ -558,8 +625,9 @@ describe('SeatMap', () => {
 
     expect(wrapper.findAll('.seat')).toHaveLength(21)
     expect(wrapper.find('.loading').exists()).toBe(false)
-    expect(wrapper.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
-    expect(wrapper.findAll('.unavailable-seat')).toHaveLength(1)
+    const summary = wrapper.get('aside.summary')
+    expect(summary.get('.reserve-error').text()).toBe('Some of the selected seats are no longer available')
+    expect(summary.findAll('.unavailable-seat')).toHaveLength(1)
     expect(wrapper.get('.refresh-error').text()).toBe(
       'The seat map is temporarily unavailable, please try again later',
     )
@@ -574,7 +642,7 @@ describe('SeatMap', () => {
     expect(wrapper.findAll('.seat')).toHaveLength(21)
   })
 
-  it('shows the server message and keeps the selection when another booking failure occurs', async () => {
+  it('keeps the whole selection and shows the message next to the button when another booking failure occurs', async () => {
     await signInAtSeatMap()
     mockEndpoints({
       [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
@@ -589,13 +657,19 @@ describe('SeatMap', () => {
 
     const free = wrapper.findAll('.seat--free')
     await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
     await flushPromises()
 
+    vi.mocked(globalThis.fetch).mockClear()
     await wrapper.get('button.reserve').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.reserve-error').text()).toBe('Booking is temporarily unavailable, please try again later')
-    expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+    const summary = wrapper.get('aside.summary')
+    expect(summary.get('.reserve-error').text()).toBe('Booking is temporarily unavailable, please try again later')
+    expect(summary.find('.unavailable-seat').exists()).toBe(false)
+    expect(summary.find('.lost-seat').exists()).toBe(false)
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+    expect(callsTo('GET', SEATS_PATH)).toBe(0)
   })
 
   it('shows the error and a retry when the seat map cannot be loaded (e.g. event not found)', async () => {
