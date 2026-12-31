@@ -1,40 +1,47 @@
 <script setup lang="ts">
 /**
- * Seat map screen (req 3.2/3.3, 6.1-6.4): renders every sector with its price and all its seats
- * grouped by row. Each seat is a real button so it is keyboard reachable; status is conveyed with a
- * distinct symbol and a text marker (and the accessible label) so it never depends on colour alone
- * (3.2). Free seats toggle the selection, held and sold seats are rendered disabled (6.3). The
- * summary is a persistent panel beside the map (a fixed bottom bar on phones): it shows the number
- * of selected seats, the total and the reserve action, lists every selected seat with a remove
- * control plus a "Clear all", and whenever the button is disabled the reason is rendered next to it
- * (1.4, 2.1-2.7). Clicking an 11th seat is refused by the composable and the limit message reaches
- * the polite live region (1.4). A 409 from the booking shows the server message plus the conflicting
- * seats and reloads the map (3.3/6.4). Once the reservation is placed, {@link BookingSummary} shows
- * the status, expiry, booked seats and total, reading the authoritative copy back from the booking
- * API (4.5/6.5).
- * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
- * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
- * or focusing a free seat exposes row, number and price and a polite live region announces selection
- * changes (N2/N3). The conflict feedback renders in the summary right below the "Reserve seats"
- * button, where the customer reads it with the updated total and can retry at once (4.2/4.3): a 409
- * names each lost seat through {@link unavailableSeats} and a reload that pruned selected seats
- * names them through {@link prunedSeats}; both also reach the polite live region with the new total
- * (N3). Refreshing the map never replaces the rendered grid: the placeholder shows only
- * for the first load, while later loads keep the current seats, the scroll position, the focus and
- * the selection on screen; a failing refresh keeps the last known map and offers "Try again" next to
- * the still-visible conflict message (4.1/4.4). The grid collapses into a single tab stop with a roving tabindex: Tab lands on
- * exactly one seat and never has to cross every seat on the way to the summary; arrow keys move the
- * focus between seats (free seats only, gaps skipped), Home/End go to the first/last free seat of
- * the row and Enter/Space toggle the seat in focus (req 3.4, N3).
+ * Seat map screen (req 3.2/3.3, 6.1-6.4): the stage sits on top, then one block per sector with its
+ * name and price and its seats in regular rows. A seat is a compact 24x24 px button carrying **no
+ * text**: its state is a distinct symbol *and* a distinct shape *and* colour (3.2), and a legend above
+ * the plan repeats the very classes and symbols the seats use, so the key can never drift from the
+ * map (1.3). Screen readers get the full description - sector, row, number, state, price - from the
+ * button's accessible name instead of from visible text.
+ *
+ * The whole grid is driven by one set of delegated handlers on `.seat-sectors` (click, keydown,
+ * mouseover/mouseleave, focusin/focusout) and every seat button is wrapped in a `v-memo` keyed on the
+ * seat object, its selection, its disabled state and whether it holds the roving focus: on a 2,000
+ * seat plan choosing a seat re-renders that seat only, and no seat owns a watcher or a listener of its
+ * own (6.1). Free seats toggle the selection, held and sold seats are rendered disabled (6.3); a 409
+ * from the booking shows the server message plus the conflicting seats inside a danger {@link Alert}
+ * next to the refreshed map and reloads it (3.3/6.4).
+ *
+ * The selection itself is {@link BookingSummary} in selection mode - the same component that shows the
+ * placed reservation below - so seats, per-seat prices and the total are rendered once, in one place:
+ * a sticky side panel on desktop, a bottom bar on phones whose seat list folds away until the customer
+ * opens it (6.3). Whenever the reserve button is disabled the reason is rendered next to it (1.4,
+ * 2.1-2.7), clicking an 11th seat is refused by the composable and the limit message reaches the polite
+ * live region (1.4). A reload that pruned selected seats names them through {@link prunedSeats}, a 409
+ * through {@link unavailableSeats}; both also reach the live region with the new total (N3).
+ * Refreshing never replaces the rendered grid: the placeholder shows only for the first load, while
+ * later loads keep the current seats, the scroll position, the focus and the selection on screen, and a
+ * failing refresh keeps the last known map with a "Try again" beside the still-visible message
+ * (4.1/4.4). Once the reservation is placed the summary switches to booking mode, reading the
+ * authoritative copy back from the booking API (4.5/6.5).
+ *
+ * Hovering or focusing a free seat exposes row, number and price (N2), and a polite live region
+ * announces every selection change (N3). The grid collapses into a single tab stop with a roving
+ * tabindex: Tab lands on exactly one seat and never has to cross every seat on the way to the summary;
+ * arrow keys move the focus between free seats (gaps skipped), Home/End go to the first/last free seat
+ * of the row and Enter/Space toggle the seat in focus (req 3.4).
  * On large plans (more than 20 rows across all sectors) a jump control above the map offers a sector
  * and a row select plus a "Go" action that scrolls the sector's own scroll container to the row and
  * moves the roving focus to its first seat; smaller plans never show it (req 3.3).
  *
  * On phones the seat grid scrolls inside its own container (`.seat-grid-scroll`, overflow-x: auto) so
  * the page itself never scrolls sideways from 360 to 1920 px; the row labels stay pinned to the left
- * while the grid scrolls and every seat is at least a 24x24 px touch target (2.6, 3.1, 3.2, N4). The
- * map area reserves bottom space and seats carry a scroll-margin so the fixed bottom summary bar never
- * hides the last row, a focused seat or a message.
+ * while the grid scrolls and every seat is a 24x24 px touch target (2.6, 3.1, 3.2, N4). The map area
+ * reserves bottom space and seats carry a scroll-margin so the fixed bottom summary bar never hides the
+ * last row, a focused seat or a message.
  *
  * A header names the event the map belongs to - name, date and venue read from the event API - with a
  * link back to the event list (1.5). When the loaded event is not bookable (FINISHED, CANCELLED, DRAFT
@@ -50,8 +57,15 @@ import { fetchBooking, type Booking } from '../api/bookings'
 import { ApiError, fetchEvent, type Event } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
 import { formatEventDate } from '../utils/format'
+import Alert from './ui/Alert.vue'
 import BookingSummary from './BookingSummary.vue'
 import type { Seat, SeatStatus } from '../api/seats'
+
+/**
+ * A DOM event. The module's `Event` import is the event *dto* of `api/events`, so the DOM type has to
+ * be reached through `globalThis` wherever a handler needs the generic one.
+ */
+type DomEvent = globalThis.Event
 
 /** Shown for 5xx, unparseable bodies and network failures while reading the event (N3). */
 const EVENT_UNAVAILABLE = 'Event details are temporarily unavailable, please try again later'
@@ -77,7 +91,6 @@ const {
   prunedSeats,
   created,
   load,
-  isSelected,
   toggleSeat,
   clearSelection,
   reserve,
@@ -145,6 +158,7 @@ const STATUS_LABEL: Record<SeatStatus, string> = {
   SOLD: 'Sold',
 }
 
+/** Symbol per state, chosen so no two share a glyph; pairs with a distinct shape per state. */
 const STATUS_SYMBOL: Record<SeatStatus, string> = {
   FREE: '\u25CB',
   HELD: '\u25D0',
@@ -156,12 +170,16 @@ const SELECTED_SYMBOL = '\u2713'
 
 const SELECTED_LABEL = 'Selected'
 
-/** The four states shown in the legend, with the very symbols and labels the seats use. */
-const LEGEND: ReadonlyArray<{ symbol: string; label: string }> = [
-  { symbol: STATUS_SYMBOL.FREE, label: STATUS_LABEL.FREE },
-  { symbol: SELECTED_SYMBOL, label: SELECTED_LABEL },
-  { symbol: STATUS_SYMBOL.HELD, label: STATUS_LABEL.HELD },
-  { symbol: STATUS_SYMBOL.SOLD, label: STATUS_LABEL.SOLD },
+/**
+ * The four states shown in the legend (1.3). Every entry names the key class of that state, which each
+ * state's color rule is written for *together with* the seat class - one declaration per state, so a key
+ * chip and its seats can never drift apart while the seat queries of the map stay unambiguous.
+ */
+const LEGEND: ReadonlyArray<{ keyClass: string; symbol: string; label: string }> = [
+  { keyClass: 'legend-symbol--free', symbol: STATUS_SYMBOL.FREE, label: STATUS_LABEL.FREE },
+  { keyClass: 'legend-symbol--selected', symbol: SELECTED_SYMBOL, label: SELECTED_LABEL },
+  { keyClass: 'legend-symbol--held', symbol: STATUS_SYMBOL.HELD, label: STATUS_LABEL.HELD },
+  { keyClass: 'legend-symbol--sold', symbol: STATUS_SYMBOL.SOLD, label: STATUS_LABEL.SOLD },
 ]
 
 /** The free seat currently hovered or focused; one shared ref keeps updates cheap on large maps. */
@@ -186,16 +204,23 @@ watch([unavailableSeats, prunedSeats], ([conflicts, lost]) => {
       : `We could not keep ${names}; they are no longer available and your selection is now empty.`
 })
 
-function isSelectedFree(seat: Seat): boolean {
-  return seat.status === 'FREE' && isSelected(seat.id)
+/**
+ * Membership test for the map. The selection holds at most ten ids, so a `Set` built once per change
+ * keeps the check O(1) for every one of the up to 2,000 seats (6.1).
+ */
+const selectedSeatIds = computed(() => new Set(selectedSeats.value.map((seat) => seat.id)))
+
+function isSelectedSeat(seatId: number): boolean {
+  return selectedSeatIds.value.has(seatId)
 }
 
 function seatSymbol(seat: Seat): string {
-  return isSelectedFree(seat) ? SELECTED_SYMBOL : STATUS_SYMBOL[seat.status]
+  return seat.status === 'FREE' && isSelectedSeat(seat.id) ? SELECTED_SYMBOL : STATUS_SYMBOL[seat.status]
 }
 
+/** Spoken status of a seat; never rendered as text inside the seat itself (6.1). */
 function seatStatusText(seat: Seat): string {
-  return isSelectedFree(seat) ? SELECTED_LABEL : STATUS_LABEL[seat.status]
+  return seat.status === 'FREE' && isSelectedSeat(seat.id) ? SELECTED_LABEL : STATUS_LABEL[seat.status]
 }
 
 /** Hover/focus tooltip of a selectable seat; disabled seats get none. */
@@ -205,6 +230,23 @@ function seatTitle(seat: Seat): string | undefined {
   }
   return `Row ${seat.row}, Seat ${seat.number}, ${formatPln(seat.price)}`
 }
+
+/** The selection shown by {@link BookingSummary}: the chosen seats in the booking's own shape. */
+const selectionSummary = computed(() => ({
+  seats: selectedSeats.value.map((seat) => ({
+    seatId: seat.id,
+    sectorName: seat.sectorName,
+    row: seat.row,
+    number: seat.number,
+    price: seat.price,
+  })),
+  total: total.value,
+}))
+
+/** Whether anything has to be reported about seats the customer could not keep (4.2/4.3). */
+const hasConflicts = computed(
+  () => reserveError.value !== null || unavailableSeats.value.length > 0 || prunedSeats.value.length > 0,
+)
 
 /** Sectors with their seats grouped, in order, into rows for rendering. */
 const layout = computed(() =>
@@ -322,7 +364,7 @@ function onSeatClick(seat: Seat): void {
   if (notBookableMessage.value !== '') {
     return
   }
-  const wasSelected = isSelected(seat.id)
+  const wasSelected = isSelectedSeat(seat.id)
   toggleSeat(seat)
   if (seat.status !== 'FREE') {
     return
@@ -335,12 +377,50 @@ function onSeatClick(seat: Seat): void {
 }
 
 /**
+ * The seat an event came from, read from the closest `[data-seat-id]` ancestor so one delegated
+ * handler serves every seat of the plan - the inner symbol span included (6.1).
+ */
+function seatFromEvent(event: DomEvent): Seat | null {
+  const source = event.target instanceof Element ? event.target : null
+  const rawSeatId = source?.closest('[data-seat-id]')?.getAttribute('data-seat-id')
+  if (rawSeatId === null || rawSeatId === undefined) {
+    return null
+  }
+  const seatId = Number(rawSeatId)
+  return seats.value.find((seat) => seat.id === seatId) ?? null
+}
+
+/** The one click handler of the plan: it toggles whichever seat the click landed on. */
+function onGridClick(event: MouseEvent): void {
+  const seat = seatFromEvent(event)
+  if (seat !== null) {
+    onSeatClick(seat)
+  }
+}
+
+/** The one hover handler of the plan; the pointer leaving the plan clears the read-out. */
+function onGridHover(event: MouseEvent): void {
+  const seat = seatFromEvent(event)
+  if (seat !== null) {
+    inspectSeat(seat)
+  }
+}
+
+/** The one focus handler of the plan; it doubles as the keyboard read-out of the seat in focus. */
+function onGridFocusIn(event: FocusEvent): void {
+  const seat = seatFromEvent(event)
+  if (seat !== null) {
+    inspectSeat(seat)
+  }
+}
+
+/**
  * The one keydown handler of the seat grid (req 3.4): Enter/Space toggle the seat they were
  * pressed on, the arrow keys and Home/End move the roving focus to the seat
  * {@link resolveSeatFocus} picks. Keys the grid does not own are left to the browser.
  */
 async function onGridKeydown(event: KeyboardEvent): Promise<void> {
-  const seat = seatFromEventTarget(event)
+  const seat = seatFromEvent(event)
   if (seat === null) {
     return
   }
@@ -371,17 +451,6 @@ async function onGridKeydown(event: KeyboardEvent): Promise<void> {
   }
 }
 
-/** The seat a grid key event originated from, found through its data-seat-id; null otherwise. */
-function seatFromEventTarget(event: KeyboardEvent): Seat | null {
-  const source = event.target instanceof HTMLElement ? event.target : null
-  const rawSeatId = source?.dataset.seatId
-  if (rawSeatId === undefined) {
-    return null
-  }
-  const seatId = Number(rawSeatId)
-  return seats.value.find((seat) => seat.id === seatId) ?? null
-}
-
 function navigationKey(key: string): SeatNavigationKey | null {
   switch (key) {
     case 'ArrowLeft':
@@ -400,6 +469,14 @@ function navigationKey(key: string): SeatNavigationKey | null {
 function onClearAll(): void {
   clearSelection()
   announcement.value = 'Selection cleared'
+}
+
+/** Removes one seat through its summary line; a selected seat is always still free (6.3). */
+function onRemoveSeat(seatId: number): void {
+  const seat = selectedSeats.value.find((candidate) => candidate.id === seatId)
+  if (seat !== undefined) {
+    onSeatClick(seat)
+  }
 }
 
 /** Surfaces row, number and price of a selectable seat while it is hovered or focused. */
@@ -481,7 +558,7 @@ async function onReserve(): Promise<void> {
         <div class="map-column">
           <ul class="legend" aria-label="Seat states">
             <li v-for="item in LEGEND" :key="item.label" class="legend-item">
-              <span class="legend-symbol" :class="`legend-symbol--${item.label.toLowerCase()}`" aria-hidden="true">{{ item.symbol }}</span>
+              <span class="legend-symbol" :class="item.keyClass" aria-hidden="true">{{ item.symbol }}</span>
               <span class="legend-label">{{ item.label }}</span>
             </li>
           </ul>
@@ -504,36 +581,42 @@ async function onReserve(): Promise<void> {
             <button class="jump-go" type="button" :disabled="jumpRow === ''" @click="jumpToRow">Go</button>
           </div>
 
-          <div v-for="group in layout" :key="group.sector.id" class="sector" :data-sector-id="group.sector.id">
-            <h3 class="sector-header">
-              <span class="sector-name">{{ group.sector.name }}</span>
-              <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
-            </h3>
-            <div class="seat-grid-scroll" @keydown="onGridKeydown">
-              <div v-for="row in group.rows" :key="row.row" class="seat-row" :data-row="row.row">
-                <span class="row-label">Row {{ row.row }}</span>
-                <button
-                  v-for="seat in row.seats"
-                  :key="seat.id"
-                  class="seat"
-                  :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
-                  type="button"
-                  :data-seat-id="seat.id"
-                  :tabindex="seat.id === tabbableSeatId ? 0 : -1"
-                  :disabled="seatDisabled(seat)"
-                  :aria-pressed="isSelected(seat.id)"
-                  :aria-label="seatLabel(seat)"
-                  :title="seatTitle(seat)"
-                  @click="onSeatClick(seat)"
-                  @mouseenter="inspectSeat(seat)"
-                  @mouseleave="clearInspectedSeat"
-                  @focus="inspectSeat(seat)"
-                  @blur="clearInspectedSeat"
-                >
-                  <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
-                  <span class="seat-number">{{ seat.number }}</span>
-                  <span class="seat-status">{{ seatStatusText(seat) }}</span>
-                </button>
+          <p class="stage"><span class="stage-label">Stage</span></p>
+
+          <div
+            class="seat-sectors"
+            @click="onGridClick"
+            @keydown="onGridKeydown"
+            @mouseover="onGridHover"
+            @mouseleave="clearInspectedSeat"
+            @focusin="onGridFocusIn"
+            @focusout="clearInspectedSeat"
+          >
+            <div v-for="group in layout" :key="group.sector.id" class="sector" :data-sector-id="group.sector.id">
+              <h3 class="sector-header">
+                <span class="sector-name">{{ group.sector.name }}</span>
+                <span class="sector-price tabular-figures">{{ formatPln(group.sector.price) }}</span>
+              </h3>
+              <div class="seat-grid-scroll">
+                <div v-for="row in group.rows" :key="row.row" class="seat-row" :data-row="row.row">
+                  <span class="row-label">Row {{ row.row }}</span>
+                  <button
+                    v-for="seat in row.seats"
+                    v-memo="[seat, seat.id === tabbableSeatId, seatDisabled(seat), isSelectedSeat(seat.id)]"
+                    :key="seat.id"
+                    class="seat"
+                    :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedSeat(seat.id) && seat.status === 'FREE' }]"
+                    type="button"
+                    :data-seat-id="seat.id"
+                    :tabindex="seat.id === tabbableSeatId ? 0 : -1"
+                    :disabled="seatDisabled(seat)"
+                    :aria-pressed="isSelectedSeat(seat.id)"
+                    :aria-label="seatLabel(seat)"
+                    :title="seatTitle(seat)"
+                  >
+                    <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -549,57 +632,58 @@ async function onReserve(): Promise<void> {
             {{ summaryOpen ? 'Hide selected seats' : 'Show selected seats' }}
           </button>
           <h3 class="summary-heading">Selection</h3>
-          <p class="selection-count">{{ selectedSeats.length }} seat(s) selected</p>
-          <p v-if="selectedSeats.length === 0" class="summary-empty">Select seats on the map</p>
-          <ul v-else class="selected-seats">
-            <li v-for="seat in selectedSeats" :key="seat.id" class="selected-seat">
-              <span class="selected-sector">{{ seat.sectorName }}</span>
-              <span class="selected-row">Row {{ seat.row }}</span>
-              <span class="selected-number">Seat {{ seat.number }}</span>
-              <span class="selected-price">{{ formatPln(seat.price) }}</span>
+          <BookingSummary :selection="selectionSummary" :expanded="summaryOpen">
+            <template #seat-actions="{ seat }">
               <button
                 class="remove-seat"
                 type="button"
                 :aria-label="`Remove ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}`"
-                @click="onSeatClick(seat)"
+                @click="onRemoveSeat(seat.seatId)"
               >
                 &times;
               </button>
-            </li>
-          </ul>
-          <button v-if="selectedSeats.length > 0" class="clear-all" type="button" @click="onClearAll">
-            Clear all
-          </button>
-          <p class="total">Total: {{ formatPln(total) }}</p>
-          <p class="selection-announcement" role="status">{{ announcement }}</p>
+            </template>
 
-          <template v-if="notBookableMessage === ''">
-            <div class="reserve-row">
-              <button
-                class="reserve"
-                type="button"
-                :disabled="!canReserve || reserving"
-                @click="onReserve"
-              >
-                Reserve seats
+            <template #below-seats>
+              <button v-if="selectedSeats.length > 0" class="clear-all" type="button" @click="onClearAll">
+                Clear all
               </button>
-              <p v-if="!canReserve || reserving" class="reserve-reason">{{ reserveDisabledReason }}</p>
-              <p v-if="reserveError" class="error reserve-error" role="alert">{{ reserveError }}</p>
-              <ul v-if="unavailableSeats.length > 0" class="unavailable-seats" role="alert">
-                <li v-for="seat in unavailableSeats" :key="`u-${seat.id}`" class="unavailable-seat">
-                  {{ unavailableLabel(seat) }}
-                </li>
-              </ul>
-              <p v-if="prunedSeats.length > 0" class="lost-seats-message" role="alert">
-                These selected seats are no longer available:
-              </p>
-              <ul v-if="prunedSeats.length > 0" class="lost-seats" role="alert">
-                <li v-for="seat in prunedSeats" :key="`l-${seat.id}`" class="lost-seat">
-                  {{ unavailableLabel(seat) }}
-                </li>
-              </ul>
-            </div>
-          </template>
+            </template>
+
+            <template #actions>
+              <p class="selection-announcement" role="status">{{ announcement }}</p>
+
+              <template v-if="notBookableMessage === ''">
+                <div class="reserve-row">
+                  <button
+                    class="reserve"
+                    type="button"
+                    :disabled="!canReserve || reserving"
+                    @click="onReserve"
+                  >
+                    Reserve seats
+                  </button>
+                  <p v-if="!canReserve || reserving" class="reserve-reason">{{ reserveDisabledReason }}</p>
+                </div>
+                <Alert v-if="hasConflicts" class="reserve-conflict" variant="danger">
+                  <p v-if="reserveError" class="reserve-error">{{ reserveError }}</p>
+                  <ul v-if="unavailableSeats.length > 0" class="unavailable-seats">
+                    <li v-for="seat in unavailableSeats" :key="`u-${seat.id}`" class="unavailable-seat">
+                      {{ unavailableLabel(seat) }}
+                    </li>
+                  </ul>
+                  <p v-if="prunedSeats.length > 0" class="lost-seats-message">
+                    These selected seats are no longer available:
+                  </p>
+                  <ul v-if="prunedSeats.length > 0" class="lost-seats">
+                    <li v-for="seat in prunedSeats" :key="`l-${seat.id}`" class="lost-seat">
+                      {{ unavailableLabel(seat) }}
+                    </li>
+                  </ul>
+                </Alert>
+              </template>
+            </template>
+          </BookingSummary>
         </aside>
       </div>
 
@@ -613,9 +697,9 @@ async function onReserve(): Promise<void> {
 </template>
 
 <style scoped>
+/* One place defines the seat size: a 24x24 px touch target, shared by the legend chips (3.2, N4). */
 .seat-map {
-  max-width: 900px;
-  margin: 0 auto;
+  --seat-size: 24px;
   overflow-x: clip;
 }
 
@@ -624,216 +708,236 @@ async function onReserve(): Promise<void> {
 }
 
 .seat-grid-scroll {
-  overflow-x: auto;
   min-width: 0;
+  overflow-x: auto;
 }
 
 .event-header {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 1.5rem;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-l);
 }
 
 .event-meta {
+  color: var(--color-text-muted);
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: var(--space-s);
   margin: 0;
-  color: #444;
 }
 
 .event-name {
   margin: 0;
 }
 
+.event-loading,
+.loading,
+.refreshing {
+  color: var(--color-text-muted);
+  font-style: italic;
+  margin: 0;
+}
+
 .event-not-bookable {
-  color: #b00020;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
 .map-header {
-  display: flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.refreshing {
-  margin: 0;
-  color: #666;
-  font-style: italic;
+  display: flex;
+  gap: var(--space-s);
+  margin-bottom: var(--space-m);
 }
 
 .refresh-retry {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-m);
 }
 
 .jump-control {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-m);
 }
 
 .jump-label {
   font-weight: 600;
 }
 
+/* The stage: a bar across the top of the plan, so the orientation of the rows reads at a glance. */
+.stage {
+  background-color: var(--color-surface-raised);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-s);
+  color: var(--color-text-muted);
+  margin: 0 0 var(--space-m);
+  padding: var(--space-2xs) var(--space-m);
+  text-align: center;
+}
+
+.stage-label {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+}
+
 .sector {
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-l);
 }
 
 .sector-header {
+  align-items: baseline;
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.5rem;
+  gap: var(--space-m);
+  margin-bottom: var(--space-xs);
+}
+
+.sector-price {
+  color: var(--color-accent);
 }
 
 .seat-row {
-  display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.25rem;
-  width: max-content;
-  min-width: 100%;
+  display: flex;
   flex-wrap: nowrap;
+  gap: var(--space-3xs);
+  margin-bottom: var(--space-3xs);
+  min-width: 100%;
+  width: max-content;
 }
 
 .row-label {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  min-width: 4rem;
-  padding-right: 0.5rem;
-  background: #fff;
+  background-color: var(--color-background);
   font-weight: 600;
+  left: 0;
+  min-width: var(--space-3xl);
+  padding-right: var(--space-xs);
+  position: sticky;
+  z-index: 1;
 }
 
+/* A seat is a symbol only: no number, no status text (6.1). State is symbol + shape + colour. */
 .seat {
-  display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  min-width: 3rem;
-  min-height: 24px;
-  padding: 0.25rem 0.5rem;
-  border: 2px solid #444;
-  border-radius: 4px;
-  background: #fff;
+  background-color: var(--color-surface);
+  border: 2px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-muted);
   cursor: pointer;
   flex: 0 0 auto;
+  height: var(--seat-size);
+  justify-content: center;
+  min-height: var(--seat-size);
+  min-width: var(--seat-size);
+  padding: 0;
+  transition:
+    background-color var(--motion-fast) var(--easing-standard),
+    border-color var(--motion-fast) var(--easing-standard);
+  width: var(--seat-size);
 }
 
 .seat:disabled {
   cursor: not-allowed;
 }
 
-.seat--free {
-  border-color: #1b7f3a;
+.seat-symbol {
+  font-size: 0.8125rem;
+  line-height: 1;
 }
 
-.seat--held {
-  border-color: #b58900;
-  background: #fff7e0;
+/* One rule per state, written for the seat and for its legend chip together (1.3): free is an
+   outlined square, held a dashed square, sold a filled circle, selected a filled accent circle. */
+.seat--free,
+.legend-symbol--free {
+  border-color: var(--color-success);
+  color: var(--color-success);
 }
 
-.seat--sold {
-  border-color: #888;
-  background: #e6e6e6;
-  color: #666;
+.seat--held,
+.legend-symbol--held {
+  border-color: var(--color-border-control);
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+.seat--sold,
+.legend-symbol--sold {
+  background-color: var(--color-surface-raised);
+  border-color: var(--color-surface-raised);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
 }
 
 .seat--free:not(:disabled):hover,
 .seat--free:not(:disabled):focus-visible {
-  border-color: #14532d;
-  background: #d7f0dd;
-  box-shadow: 0 0 0 2px rgba(20, 83, 45, 0.45);
+  background-color: var(--color-surface-raised);
+  border-color: var(--color-accent);
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 
-/* Defined after the status classes so the selected seat clearly overrides the free fill. */
-.seat--selected {
-  border-color: #0f3d21;
-  background: #14532d;
-  color: #fff;
-  outline: 2px solid #0f3d21;
-  outline-offset: 1px;
+/* Defined after the status classes so the selected seat clearly overrides the free look (1.1/1.2). */
+.seat--selected,
+.legend-symbol--selected {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  border-radius: var(--radius-full);
+  color: var(--color-background);
 }
 
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  margin: 0 0 0.5rem;
-  padding: 0;
+  gap: var(--space-s);
   list-style: none;
+  margin: 0 0 var(--space-xs);
+  padding: 0;
 }
 
 .legend-item {
-  display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  display: inline-flex;
+  gap: var(--space-2xs);
 }
 
+/* Key chips: same states as the seats, own size, no text. */
 .legend-symbol {
-  display: inline-flex;
   align-items: center;
+  border: 2px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  height: var(--seat-size);
   justify-content: center;
-  min-width: 1.5rem;
-  padding: 0.1rem 0.25rem;
-  border: 2px solid #444;
-  border-radius: 4px;
-}
-
-.legend-symbol--free {
-  border-color: #1b7f3a;
-}
-
-.legend-symbol--selected {
-  border-color: #0f3d21;
-  background: #14532d;
-  color: #fff;
-}
-
-.legend-symbol--held {
-  border-color: #b58900;
-  background: #fff7e0;
-}
-
-.legend-symbol--sold {
-  border-color: #888;
-  background: #e6e6e6;
-  color: #666;
+  width: var(--seat-size);
 }
 
 .seat-details {
-  min-height: 1.25rem;
-  margin: 0 0 1rem;
   font-weight: 600;
-}
-
-.seat-status {
-  font-size: 0.65rem;
-  text-transform: uppercase;
+  margin: 0 0 var(--space-m);
+  min-height: 1.25rem;
 }
 
 .map-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 16rem;
-  gap: 1.5rem;
   align-items: start;
+  display: grid;
+  gap: var(--space-l);
+  grid-template-columns: minmax(0, 1fr) 20rem;
 }
 
 .summary {
-  position: sticky;
-  top: 1rem;
-  max-height: calc(100vh - 2rem);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-m);
+  max-height: calc(100vh - 2 * var(--space-m));
   overflow-y: auto;
-  padding: 1rem;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  background: #fff;
+  padding: var(--space-m);
+  position: sticky;
+  top: var(--space-m);
 }
 
 .summary-toggle {
@@ -841,106 +945,82 @@ async function onReserve(): Promise<void> {
 }
 
 .summary-heading {
-  margin: 0 0 0.5rem;
-}
-
-.selection-count {
-  margin: 0 0 0.5rem;
-  font-weight: 600;
-}
-
-.summary-empty {
-  margin: 0 0 0.5rem;
-  color: #666;
-  font-style: italic;
-}
-
-.selected-seats {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 0.5rem;
-  max-height: 10rem;
-  overflow-y: auto;
-}
-
-.selected-seat {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  margin: 0 0 var(--space-xs);
 }
 
 .remove-seat {
-  margin-left: auto;
-  border: 1px solid #b00020;
-  border-radius: 4px;
-  background: #fff;
-  color: #b00020;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-xs);
+  color: var(--color-danger);
   cursor: pointer;
-  padding: 0 0.4rem;
+  padding: 0 var(--space-2xs);
 }
 
 .clear-all {
-  margin: 0 0 0.5rem;
-  border: 1px solid #444;
-  border-radius: 4px;
-  background: #fff;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-xs);
   cursor: pointer;
-  padding: 0.2rem 0.5rem;
-}
-
-.total {
-  font-weight: 600;
+  padding: var(--space-3xs) var(--space-xs);
 }
 
 .reserve-row {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-2xs);
 }
 
 .reserve-reason {
-  margin: 0;
-  color: #666;
+  color: var(--color-text-muted);
   font-size: 0.85rem;
+  margin: 0;
+}
+
+/* Seats lost to a 409 or to a reload, inside the danger Alert next to the refreshed map (4.2/4.3). */
+.reserve-conflict {
+  margin-top: var(--space-xs);
+}
+
+.reserve-error {
+  font-weight: 600;
+  margin: 0;
 }
 
 .unavailable-seats,
 .lost-seats {
-  margin: 0;
-  padding-left: 1.1rem;
-  color: #b00020;
+  color: var(--color-danger);
   font-size: 0.85rem;
+  margin: 0;
+  padding-left: var(--space-m);
 }
 
 .lost-seats-message {
-  margin: 0;
-  color: #b00020;
+  color: var(--color-danger);
   font-size: 0.85rem;
   font-weight: 600;
+  margin: 0;
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 
 .confirmation {
-  padding: 1rem;
-  border: 1px solid #1b7f3a;
-  border-radius: 4px;
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius-m);
+  padding: var(--space-m);
 }
 
-.confirmation dd {
-  margin: 0;
-}
-
-@media (max-width: 480px) {
+/* Phone: the plan keeps its own horizontal scroll and the summary becomes a bottom bar (2.6, 6.3). */
+@media (max-width: 30rem) {
   .seat-map {
-    padding-bottom: 12rem;
+    padding-bottom: calc(var(--space-3xl) * 3);
   }
 
   .seat,
   .seat-row {
-    scroll-margin-bottom: 6rem;
+    scroll-margin-bottom: calc(var(--space-3xl) * 1.5);
   }
 
   .map-layout {
@@ -948,43 +1028,25 @@ async function onReserve(): Promise<void> {
   }
 
   .summary {
-    position: fixed;
-    left: 0;
-    right: 0;
+    border-radius: var(--radius-m) var(--radius-m) 0 0;
     bottom: 0;
-    top: auto;
+    box-shadow: var(--shadow-lg);
+    left: 0;
     max-height: none;
-    border-radius: 8px 8px 0 0;
-    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
+    position: fixed;
+    right: 0;
+    top: auto;
     z-index: 10;
   }
 
   .summary-toggle {
     display: block;
+    margin-bottom: var(--space-xs);
     width: 100%;
-    margin-bottom: 0.5rem;
   }
 
   .summary-heading {
     display: none;
-  }
-
-  .summary-empty,
-  .selected-seats,
-  .clear-all {
-    display: none;
-  }
-
-  .summary--open .summary-empty {
-    display: block;
-  }
-
-  .summary--open .selected-seats {
-    display: block;
-  }
-
-  .summary--open .clear-all {
-    display: inline-block;
   }
 }
 </style>

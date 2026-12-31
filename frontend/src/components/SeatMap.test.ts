@@ -3,6 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import SeatMap from './SeatMap.vue'
+import Alert from './ui/Alert.vue'
+import BookingSummary from './BookingSummary.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import type { Booking } from '../api/bookings'
@@ -10,6 +12,14 @@ import type { Event } from '../api/events'
 import type { Seat, SeatMap as SeatMapDto, SeatSector } from '../api/seats'
 
 const TOKEN_KEY = 'auth.token'
+const PROFILE_KEY = 'auth.profile'
+
+/** Raw component text: scoped styles and template wiring cannot be inspected through jsdom. */
+const seatMapSources = import.meta.glob('./SeatMap.vue', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>
 const EVENT_PATH = '/api/events/7'
 const SEATS_PATH = '/api/events/7/seats'
 const BOOKINGS_PATH = '/api/bookings'
@@ -170,6 +180,35 @@ function activeSeatId(): string | null {
 }
 
 const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
+
+/** True when `first` comes before `second` in document order; the stage and the key must sit on top. */
+function precedes(first: Element, second: Element): boolean {
+  return (
+    (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) ===
+    Node.DOCUMENT_POSITION_FOLLOWING
+  )
+}
+
+/** 25 seats x 80 rows = 2,000 seats, the plan size the map has to stay smooth on (6.1). */
+function hugeSeatMap(): SeatMapDto {
+  const seats: Seat[] = []
+  for (let i = 0; i < 2000; i += 1) {
+    seats.push(seat(5000 + i, 1, 'Standard', `R${Math.floor(i / 25)}`, (i % 25) + 1, i % 9 === 0 ? 'SOLD' : 'FREE', 50))
+  }
+  return { eventId: 7, sectors: [{ id: 1, name: 'Standard', price: 50 }], seats }
+}
+
+/** Body of the single POST to the booking API, parsed back from the fetch spy. */
+function bookingRequestBody(): Record<string, unknown> {
+  const call = vi
+    .mocked(globalThis.fetch)
+    .mock.calls.find(
+      ([input, init]) =>
+        String(input) === BOOKINGS_PATH && (init?.method ?? 'GET').toUpperCase() === 'POST',
+    )
+  expect(call).toBeDefined()
+  return JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>
+}
 
 describe('SeatMap', () => {
   beforeEach(async () => {
@@ -834,21 +873,27 @@ describe('SeatMap', () => {
     expect(first?.classes()).toContain('seat--free')
     expect(first?.classes()).not.toContain('seat--selected')
     expect(first?.find('.seat-symbol').text()).toBe('\u25CB')
-    expect(first?.find('.seat-status').text()).toBe('Free')
+    // 6.1: the seat is a symbol only - no number, no status word inside it; the state is shape plus
+    // symbol plus colour, and screen readers read it from the accessible name.
+    expect(first?.text()).toBe('\u25CB')
+    expect(first?.find('.seat-status').exists()).toBe(false)
+    expect(first?.find('.seat-number').exists()).toBe(false)
+    expect(normalize(first?.attributes('aria-label') ?? '')).toContain('Free')
 
     await first?.trigger('click')
     await flushPromises()
 
     expect(first?.classes()).toContain('seat--selected')
     expect(first?.find('.seat-symbol').text()).toBe('\u2713')
-    expect(first?.find('.seat-status').text()).toBe('Selected')
+    expect(first?.text()).toBe('\u2713')
+    expect(normalize(first?.attributes('aria-label') ?? '')).toContain('Selected')
 
     await first?.trigger('click')
     await flushPromises()
 
     expect(first?.classes()).not.toContain('seat--selected')
     expect(first?.find('.seat-symbol').text()).toBe('\u25CB')
-    expect(first?.find('.seat-status').text()).toBe('Free')
+    expect(normalize(first?.attributes('aria-label') ?? '')).toContain('Free')
   })
 
   it('exposes row, number and price on hover and focus of a free seat', async () => {
@@ -864,22 +909,23 @@ describe('SeatMap', () => {
     expect(title).toContain('Seat 1')
     expect(title).toContain('50,00 zł')
 
-    await seat.trigger('mouseenter')
+    // One delegated handler pair serves the whole plan, so the events arrive bubbling from the seat.
+    await seat.trigger('mouseover')
     let details = normalize(wrapper.get('.seat-details').text())
     expect(details).toContain('Row A')
     expect(details).toContain('Seat 1')
     expect(details).toContain('50,00 zł')
 
-    await seat.trigger('mouseleave')
+    await wrapper.get('.seat-sectors').trigger('mouseleave')
     expect(wrapper.find('.seat-details').exists()).toBe(false)
 
-    await seat.trigger('focus')
+    await seat.trigger('focusin')
     details = normalize(wrapper.get('.seat-details').text())
     expect(details).toContain('Row A')
     expect(details).toContain('Seat 1')
     expect(details).toContain('50,00 zł')
 
-    await seat.trigger('blur')
+    await seat.trigger('focusout')
     expect(wrapper.find('.seat-details').exists()).toBe(false)
   })
 
@@ -895,8 +941,8 @@ describe('SeatMap', () => {
     expect(sold.attributes('title')).toBeUndefined()
     expect(sold.classes()).not.toContain('seat--selected')
 
-    await sold.trigger('mouseenter')
-    await sold.trigger('focus')
+    await sold.trigger('mouseover')
+    await sold.trigger('focusin')
     expect(wrapper.find('.seat-details').exists()).toBe(false)
 
     await sold.trigger('click')
@@ -1231,6 +1277,190 @@ describe('SeatMap', () => {
 
       expect(wrapper.find('.jump-control').exists()).toBe(false)
       expect(wrapper.findAll('select')).toHaveLength(0)
+    })
+  })
+
+  describe('compact map, shared summary and the account name (issue #296)', () => {
+    it('puts the stage above every sector and the key above the plan', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      expect(normalize(wrapper.get('.stage').text())).toBe('Stage')
+      expect(precedes(wrapper.get('.stage').element, wrapper.get('.sector').element)).toBe(true)
+      expect(precedes(wrapper.get('.legend').element, wrapper.get('.seat-sectors').element)).toBe(true)
+    })
+
+    it('renders every seat as a symbol only, with one distinct glyph per state', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const glyphs = new Set(['\u25CB', '\u25D0', '\u25CF', '\u2713'])
+      const seats = wrapper.findAll('.seat')
+      expect(seats.length).toBeGreaterThan(0)
+      for (const seat of seats) {
+        // 6.1: no number and no status word inside a seat - the symbol span is all it holds.
+        expect(glyphs.has(seat.text())).toBe(true)
+        const [only] = seat.findAll('*')
+        expect(only).toBeDefined()
+        expect(only?.attributes('aria-hidden')).toBe('true')
+      }
+      expect(wrapper.get('button.seat--free .seat-symbol').text()).toBe('\u25CB')
+      expect(wrapper.get('button.seat--held .seat-symbol').text()).toBe('\u25D0')
+      expect(wrapper.get('button.seat--sold .seat-symbol').text()).toBe('\u25CF')
+      expect(normalize(wrapper.get('button.seat--free').attributes('aria-label') ?? '')).toContain(
+        'Standard, Row A, Seat 1, Free, 50,00 z\u0142',
+      )
+    })
+
+    it('shows the running selection through the shared BookingSummary, with a price per seat', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const standard = wrapper.findAll('.seat--free')[0]
+      const vip = wrapper.findAll('.seat--free').find((seat) => (seat.attributes('aria-label') ?? '').includes('VIP'))
+      await standard?.trigger('click')
+      await vip?.trigger('click')
+      await flushPromises()
+
+      const summary = wrapper.get('aside.summary')
+      expect(summary.findComponent(BookingSummary).exists()).toBe(true)
+      const lines = summary.findAll('.selected-seat').map((line) => normalize(line.text()))
+      expect(lines).toHaveLength(2)
+      expect(lines.join(' ')).toContain('50,00 z\u0142')
+      expect(lines.join(' ')).toContain('129,99 z\u0142')
+      expect(normalize(summary.get('.total').text())).toContain('179,99 z\u0142')
+    })
+
+    it('toggles the seat whose symbol was clicked, through the one delegated click handler', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      await wrapper.get('.seat-sectors button.seat--free .seat-symbol').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+      expect(normalize(wrapper.get('.total').text())).toContain('50,00 z\u0142')
+    })
+
+    it('keeps a 2,000 seat plan mounted with a single tab stop and a working selection', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: hugeSeatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      expect(wrapper.findAll('.seat')).toHaveLength(2000)
+      const tabbable = wrapper.findAll('.seat[tabindex="0"]')
+      expect(tabbable).toHaveLength(1)
+      expect(tabbable[0]?.classes()).toContain('seat--free')
+
+      const all = wrapper.findAll('.seat')
+      await all[all.length - 1]?.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+      expect(normalize(wrapper.get('.total').text())).toContain('50,00 z\u0142')
+    })
+
+    it('frames the seats lost to a 409 in a danger alert beside the refreshed map', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({
+        [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+        [`POST ${BOOKINGS_PATH}`]: {
+          status: 409,
+          body: {
+            title: 'Conflict',
+            detail: 'Some of the selected seats are no longer available',
+            status: 409,
+            unavailableSeats: [{ id: 101, sectorName: 'Standard', row: 'A', number: 1, status: 'SOLD' }],
+          },
+        },
+      })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const free = wrapper.findAll('.seat--free')
+      await free[0]?.trigger('click')
+      await free[1]?.trigger('click')
+      await flushPromises()
+      await wrapper.get('button.reserve').trigger('click')
+      await flushPromises()
+
+      const summary = wrapper.get('aside.summary')
+      expect(summary.findComponent(Alert).exists()).toBe(true)
+      const alert = summary.get('.alert--danger')
+      expect(alert.attributes('role')).toBe('alert')
+      expect(alert.element.contains(summary.get('.reserve-error').element)).toBe(true)
+      expect(alert.element.contains(summary.get('.unavailable-seat').element)).toBe(true)
+      expect(normalize(summary.get('.reserve-error').text())).toBe(
+        'Some of the selected seats are no longer available',
+      )
+      expect(summary.findAll('.unavailable-seat')).toHaveLength(1)
+    })
+
+    it('reserves under the signed-in account name and never puts a customer name on the wire', async () => {
+      await signInAtSeatMap()
+      sessionStorage.setItem(PROFILE_KEY, JSON.stringify({ email: 'ada@example.com', displayName: 'Ada Lovelace' }))
+      resetAuth()
+      mockEndpoints({
+        [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
+        [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
+        [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
+      })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      expect(wrapper.find('#customer-name').exists()).toBe(false)
+      await wrapper.findAll('.seat--free')[0]?.trigger('click')
+      await flushPromises()
+      await wrapper.get('button.reserve').trigger('click')
+      await flushPromises()
+
+      const body = bookingRequestBody()
+      expect(body).toEqual({ eventId: 7, seats: [101] })
+      expect(body).not.toHaveProperty('customerName')
+      expect(wrapper.find('.confirmation').exists()).toBe(true)
+    })
+
+    it('gives every seat a 24px target, a shape of its own and no listener of its own', async () => {
+      const source = seatMapSources['./SeatMap.vue'] ?? ''
+      expect(source).not.toBe('')
+
+      // One delegated handler for the whole plan, no per-seat listener and no per-seat watcher.
+      const seatButton = source.match(/<button\s*\n\s*v-for="seat in row\.seats"[\s\S]*?<\/button>/u)?.[0] ?? ''
+      expect(seatButton).not.toBe('')
+      expect(seatButton).not.toMatch(/@(?:click|mouseenter|mouseleave|focus|blur)\s*=/u)
+      expect(seatButton).toMatch(/v-memo="\[/u)
+      const plan = source.match(/<div\s+class="seat-sectors"[\s\S]*?>/u)?.[0] ?? ''
+      expect(plan).toContain('@click="onGridClick"')
+      expect(plan).toContain('@keydown="onGridKeydown"')
+      expect(plan).toContain('@mouseover="onGridHover"')
+      expect(plan).toContain('@focusin="onGridFocusIn"')
+
+      // 24x24 px touch target (3.2, N4), sized from one custom property.
+      expect(source).toMatch(/--seat-size:\s*24px/u)
+      const seatStyle = source.match(/\.seat \{[\s\S]*?\n\}/u)?.[0] ?? ''
+      expect(seatStyle).toMatch(/min-width:\s*var\(--seat-size\)/u)
+      expect(seatStyle).toMatch(/min-height:\s*var\(--seat-size\)/u)
+
+      // State never rests on colour alone: sold and selected change shape, held changes the edge.
+      expect(source).toMatch(/\.seat--sold[\s\S]{0,240}border-radius:\s*var\(--radius-full\)/u)
+      expect(source).toMatch(/\.seat--selected[\s\S]{0,160}border-radius:\s*var\(--radius-full\)/u)
+      expect(source).toMatch(/\.seat--held[\s\S]{0,240}border-style:\s*dashed/u)
     })
   })
 })

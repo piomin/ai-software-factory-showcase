@@ -93,6 +93,11 @@ async function signInAtBookEvent(): Promise<void> {
   await router.replace('/book/7')
 }
 
+/** The number field's current content; `get` types the element as a plain Element. */
+function ticketValue(wrapper: ReturnType<typeof mountBookEvent>): string {
+  return (wrapper.get('#tickets').element as HTMLInputElement).value
+}
+
 function mountBookEvent() {
   return mount(BookEvent, { global: { plugins: [router] } })
 }
@@ -250,5 +255,101 @@ describe('BookEvent', () => {
     expect(router.currentRoute.value.path).toBe('/login')
     expect(router.currentRoute.value.query.redirect).toBe('/book/7')
     expect(wrapper.find('.confirmation').exists()).toBe(false)
+  })
+
+  describe('quantity stepper and pre-confirm total (issue #296)', () => {
+    async function mountWithEvent() {
+      await signInAtBookEvent()
+      mockEndpoints({ [`GET ${EVENT_PATH}`]: { status: 200, body: event } })
+      const wrapper = mountBookEvent()
+      await flushPromises()
+      return wrapper
+    }
+
+    it('steps the count up and down and keeps the number field in sync', async () => {
+      const wrapper = await mountWithEvent()
+
+      expect(ticketValue(wrapper)).toBe('1')
+      expect(wrapper.get('button.step-decrease').attributes('disabled')).toBeDefined()
+
+      await wrapper.get('button.step-increase').trigger('click')
+      await wrapper.get('button.step-increase').trigger('click')
+      await flushPromises()
+
+      expect(ticketValue(wrapper)).toBe('3')
+      expect(wrapper.get('button.step-decrease').attributes('disabled')).toBeUndefined()
+    })
+
+    it('never leaves 1-10: the buttons switch off at the bounds and a typed 11 is stepped back to 10', async () => {
+      const wrapper = await mountWithEvent()
+
+      await wrapper.get('#tickets').setValue('10')
+      expect(wrapper.get('button.step-increase').attributes('disabled')).toBeDefined()
+      await wrapper.get('button.step-increase').trigger('click')
+      await flushPromises()
+      expect(ticketValue(wrapper)).toBe('10')
+
+      await wrapper.get('#tickets').setValue('11')
+      expect(wrapper.get('button.step-increase').attributes('disabled')).toBeDefined()
+      await wrapper.get('button.step-decrease').trigger('click')
+      await flushPromises()
+      expect(ticketValue(wrapper)).toBe('10')
+
+      await wrapper.get('#tickets').setValue('1')
+      expect(wrapper.get('button.step-decrease').attributes('disabled')).toBeDefined()
+    })
+
+    it('shows the total before confirming and hides it while the count is unusable', async () => {
+      const wrapper = await mountWithEvent()
+
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 129,99 z\u0142')
+
+      await wrapper.get('#tickets').setValue('5')
+      expect(normalize(wrapper.get('.form-total').text())).toBe('Total: 649,95 z\u0142')
+
+      await wrapper.get('#tickets').setValue('')
+      expect(wrapper.find('.form-total').exists()).toBe(false)
+
+      await wrapper.get('#tickets').setValue('11')
+      expect(wrapper.find('.form-total').exists()).toBe(false)
+    })
+
+    it('clears the range error as soon as the stepper brings the count back into range', async () => {
+      const wrapper = await mountWithEvent()
+      vi.mocked(globalThis.fetch).mockClear()
+
+      await wrapper.get('#tickets').setValue('11')
+      await wrapper.get('form.booking-form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
+
+      await wrapper.get('button.step-decrease').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('.tickets-error').exists()).toBe(false)
+      expect(ticketValue(wrapper)).toBe('10')
+      expect(normalize(wrapper.get('.form-total').text())).toContain('299,90 z\u0142')
+    })
+
+    it('still books the stepped count and drops the stepper once the reservation is placed', async () => {
+      await signInAtBookEvent()
+      mockEndpoints({
+        [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+        [`POST ${BOOKINGS_PATH}`]: { status: 201, body: pending },
+      })
+
+      const wrapper = mountBookEvent()
+      await flushPromises()
+
+      await wrapper.get('button.step-increase').trigger('click')
+      await wrapper.get('button.step-increase').trigger('click')
+      await wrapper.get('form.booking-form').trigger('submit')
+      await flushPromises()
+
+      expect(bodyOf('POST', BOOKINGS_PATH)).toEqual({ eventId: 7, tickets: 3 })
+      expect(wrapper.find('.stepper').exists()).toBe(false)
+      expect(wrapper.find('.form-total').exists()).toBe(false)
+      expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('3')
+    })
   })
 })

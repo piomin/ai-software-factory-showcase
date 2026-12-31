@@ -7,6 +7,7 @@ import {
   type UnavailableSeat,
 } from '../api/bookings'
 import { fetchSeatMap, type Seat, type SeatSector } from '../api/seats'
+import { useAuth } from './useAuth'
 
 /** Selecting more than this many seats is refused outright (6.2/6.3, 1.4). */
 export const MIN_SEATS = 1
@@ -41,6 +42,8 @@ export const BOOKING_UNAVAILABLE = 'Booking is temporarily unavailable, please t
  * {@link prunedSeats} so the UI can report the lost seats instead of pruning silently (4.2/4.3).
  */
 export function useSeatMap(eventId: number) {
+  /** Signed-in account, read for the client-side label of a reservation (6.5); never sent. */
+  const { profile } = useAuth()
   const sectors = ref<SeatSector[]>([])
   const seats = ref<Seat[]>([])
   const loading = ref(true)
@@ -180,7 +183,11 @@ export function useSeatMap(eventId: number) {
     selectedIds.value = selectedIds.value.filter((id) => !dropped.includes(id))
   }
 
-  /** Places the booking; the customer name is not collected client-side anymore (N1). */
+  /**
+   * Places the booking under the signed-in account's display name (6.5). No screen asks for a
+   * customer name anymore, and the name is *not* sent either (N2): `createBookingWithSeats` keeps the
+   * parameter client-side only because the owner is the identity the gateway read from the token.
+   */
   async function reserve(): Promise<Booking | null> {
     reserveError.value = null
     unavailableSeats.value = []
@@ -190,7 +197,9 @@ export function useSeatMap(eventId: number) {
     }
     reserving.value = true
     try {
-      const booking = await createBookingWithSeats(eventId, '', [...selectedIds.value])
+      const booking = await createBookingWithSeats(eventId, profile.value?.displayName ?? '', [
+        ...selectedIds.value,
+      ])
       created.value = booking
       return booking
     } catch (reason: unknown) {
