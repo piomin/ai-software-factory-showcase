@@ -15,7 +15,10 @@
  * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
  * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
- * changes (N2/N3).
+ * changes (N2/N3). The grid collapses into a single tab stop with a roving tabindex: Tab lands on
+ * exactly one seat and never has to cross every seat on the way to the summary; arrow keys move the
+ * focus between seats (free seats only, gaps skipped), Home/End go to the first/last free seat of
+ * the row and Enter/Space toggle the seat in focus (req 3.4, N3).
  *
  * On phones the seat grid scrolls inside its own container (`.seat-grid-scroll`, overflow-x: auto) so
  * the page itself never scrolls sideways from 360 to 1920 px; the row labels stay pinned to the left
@@ -29,10 +32,10 @@
  * customer learns about a finished event before trying to reserve (1.6). An event that fails to load
  * only degrades the header: the map stays usable and the header offers a retry.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
-import { useSeatMap } from '../composables/useSeatMap'
+import { resolveSeatFocus, useSeatMap, type SeatNavigationKey } from '../composables/useSeatMap'
 import { fetchBooking, type Booking } from '../api/bookings'
 import { ApiError, fetchEvent, type Event } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
@@ -193,6 +196,22 @@ const layout = computed(() =>
   }),
 )
 
+/** The seat the arrow keys last moved to; the grid collapses into this single tab stop (req 3.4). */
+const activeSeatId = ref<number | null>(null)
+
+/**
+ * The only seat rendered with tabindex=0: the arrow-key target while it is still free, otherwise
+ * the first free seat of the whole map (or the very first seat when none is free), so exactly one
+ * seat is always tabbable and Tab continues straight to the summary.
+ */
+const tabbableSeatId = computed(() => {
+  const current = activeSeatId.value
+  if (current !== null && seats.value.some((seat) => seat.id === current && seat.status === 'FREE')) {
+    return current
+  }
+  return seats.value.find((seat) => seat.status === 'FREE')?.id ?? seats.value[0]?.id ?? null
+})
+
 function seatLabel(seat: Seat): string {
   return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${seatStatusText(seat)}, ${formatPln(seat.price)}`
 }
@@ -220,6 +239,68 @@ function onSeatClick(seat: Seat): void {
     return
   }
   announcement.value = `${wasSelected ? 'Removed' : 'Selected'} ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${formatPln(seat.price)}`
+}
+
+/**
+ * The one keydown handler of the seat grid (req 3.4): Enter/Space toggle the seat they were
+ * pressed on, the arrow keys and Home/End move the roving focus to the seat
+ * {@link resolveSeatFocus} picks. Keys the grid does not own are left to the browser.
+ */
+async function onGridKeydown(event: KeyboardEvent): Promise<void> {
+  const seat = seatFromEventTarget(event)
+  if (seat === null) {
+    return
+  }
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    onSeatClick(seat)
+    return
+  }
+  const key = navigationKey(event.key)
+  if (key === null) {
+    return
+  }
+  const grid = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const group = layout.value.find((entry) => entry.sector.id === seat.sectorId)
+  if (grid === null || group === undefined) {
+    return
+  }
+  const target = resolveSeatFocus(group.rows, seat, key)
+  if (target === null) {
+    return
+  }
+  event.preventDefault()
+  activeSeatId.value = target.id
+  await nextTick()
+  const element = grid.querySelector(`[data-seat-id="${target.id}"]`)
+  if (element instanceof HTMLElement) {
+    element.focus()
+  }
+}
+
+/** The seat a grid key event originated from, found through its data-seat-id; null otherwise. */
+function seatFromEventTarget(event: KeyboardEvent): Seat | null {
+  const source = event.target instanceof HTMLElement ? event.target : null
+  const rawSeatId = source?.dataset.seatId
+  if (rawSeatId === undefined) {
+    return null
+  }
+  const seatId = Number(rawSeatId)
+  return seats.value.find((seat) => seat.id === seatId) ?? null
+}
+
+function navigationKey(key: string): SeatNavigationKey | null {
+  switch (key) {
+    case 'ArrowLeft':
+    case 'ArrowRight':
+    case 'ArrowUp':
+    case 'ArrowDown':
+    case 'Home':
+    case 'End':
+      return key
+    default:
+      return null
+  }
 }
 
 /** "Clear all" in the summary panel; announced like every other selection change (2.x). */
@@ -315,7 +396,7 @@ async function onReserve(): Promise<void> {
               <span class="sector-name">{{ group.sector.name }}</span>
               <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
             </h3>
-            <div class="seat-grid-scroll">
+            <div class="seat-grid-scroll" @keydown="onGridKeydown">
               <div v-for="row in group.rows" :key="row.row" class="seat-row">
                 <span class="row-label">Row {{ row.row }}</span>
                 <button
@@ -324,13 +405,13 @@ async function onReserve(): Promise<void> {
                   class="seat"
                   :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
                   type="button"
+                  :data-seat-id="seat.id"
+                  :tabindex="seat.id === tabbableSeatId ? 0 : -1"
                   :disabled="seatDisabled(seat)"
                   :aria-pressed="isSelected(seat.id)"
                   :aria-label="seatLabel(seat)"
                   :title="seatTitle(seat)"
                   @click="onSeatClick(seat)"
-                  @keydown.enter.prevent="onSeatClick(seat)"
-                  @keydown.space.prevent="onSeatClick(seat)"
                   @mouseenter="inspectSeat(seat)"
                   @mouseleave="clearInspectedSeat"
                   @focus="inspectSeat(seat)"

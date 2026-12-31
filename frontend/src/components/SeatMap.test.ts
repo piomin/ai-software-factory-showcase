@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import SeatMap from './SeatMap.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
@@ -132,6 +133,25 @@ async function signInAtSeatMap(): Promise<void> {
 
 function mountSeatMap() {
   return mount(SeatMap, { global: { plugins: [router] } })
+}
+
+/** Mounts into the document body so real focus moves (and document.activeElement) work in jsdom. */
+function mountSeatMapAttached() {
+  return mount(SeatMap, { global: { plugins: [router] }, attachTo: document.body })
+}
+
+function seatElement(wrapper: ReturnType<typeof mountSeatMap>, seatId: number): HTMLButtonElement | null {
+  const node: unknown = wrapper.element.querySelector(`[data-seat-id="${seatId}"]`)
+  return node instanceof HTMLButtonElement ? node : null
+}
+
+async function focusSeat(wrapper: ReturnType<typeof mountSeatMap>, seatId: number): Promise<void> {
+  seatElement(wrapper, seatId)?.focus()
+  await nextTick()
+}
+
+function activeSeatId(): string | null {
+  return document.activeElement instanceof HTMLElement ? (document.activeElement.dataset.seatId ?? null) : null
 }
 
 const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
@@ -808,5 +828,151 @@ describe('SeatMap', () => {
 
     expect(wrapper.find('.event-error').exists()).toBe(false)
     expect(wrapper.get('.event-name').text()).toBe('Jazz in the Park')
+  })
+
+  describe('keyboard grid navigation (roving tabindex)', () => {
+    afterEach(() => {
+      document.body.replaceChildren()
+    })
+
+    it('renders exactly one tabbable seat so Tab lands on it and continues to the summary', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const seats = wrapper.findAll('button.seat')
+      expect(seats).toHaveLength(21)
+      const tabbable = seats.filter((seat) => seat.attributes('tabindex') === '0')
+      expect(tabbable).toHaveLength(1)
+      expect(normalize(tabbable[0]?.attributes('aria-label') ?? '')).toContain('Standard, Row A, Seat 1')
+      expect(seats.filter((seat) => seat.attributes('tabindex') === '-1')).toHaveLength(20)
+      // The next tabbable elements after the grid are the summary's own buttons, untouched.
+      expect(wrapper.get('button.reserve').attributes('tabindex')).toBeUndefined()
+    })
+
+    it('moves focus with ArrowRight and ArrowDown while the single tabindex=0 follows', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMapAttached()
+      await flushPromises()
+
+      await focusSeat(wrapper, 103)
+      expect(activeSeatId()).toBe('103')
+
+      await wrapper.get('[data-seat-id="103"]').trigger('keydown', { key: 'ArrowRight' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('104')
+      expect(wrapper.get('[data-seat-id="104"]').attributes('tabindex')).toBe('0')
+      expect(wrapper.get('[data-seat-id="103"]').attributes('tabindex')).toBe('-1')
+      expect(wrapper.findAll('button.seat').filter((seat) => seat.attributes('tabindex') === '0')).toHaveLength(1)
+
+      await wrapper.get('[data-seat-id="104"]').trigger('keydown', { key: 'ArrowDown' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('114')
+
+      wrapper.unmount()
+    })
+
+    it('focuses the last seat of the row with End and the first with Home', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMapAttached()
+      await flushPromises()
+
+      await focusSeat(wrapper, 103)
+      await wrapper.get('[data-seat-id="103"]').trigger('keydown', { key: 'End' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('108')
+
+      await wrapper.get('[data-seat-id="108"]').trigger('keydown', { key: 'Home' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('101')
+
+      wrapper.unmount()
+    })
+
+    it('toggles the seat the Enter and Space keys were pressed on', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const seat = wrapper.get('[data-seat-id="112"]')
+      await seat.trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      expect(seat.attributes('aria-pressed')).toBe('true')
+      expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
+      expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+
+      await seat.trigger('keydown', { key: ' ' })
+      await flushPromises()
+      expect(seat.attributes('aria-pressed')).toBe('false')
+      expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    })
+
+    it('skips held and sold seats when arrowing through a row', async () => {
+      await signInAtSeatMap()
+      const rowWithGaps: SeatMapDto = {
+        eventId: 7,
+        sectors,
+        seats: [
+          seat(401, 1, 'Standard', 'A', 1, 'FREE', 50),
+          seat(402, 1, 'Standard', 'A', 2, 'HELD', 50),
+          seat(403, 1, 'Standard', 'A', 3, 'SOLD', 50),
+          seat(404, 1, 'Standard', 'A', 4, 'FREE', 50),
+        ],
+      }
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: rowWithGaps } })
+
+      const wrapper = mountSeatMapAttached()
+      await flushPromises()
+
+      await focusSeat(wrapper, 401)
+      await wrapper.get('[data-seat-id="401"]').trigger('keydown', { key: 'ArrowRight' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('404')
+
+      await wrapper.get('[data-seat-id="404"]').trigger('keydown', { key: 'ArrowLeft' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('401')
+
+      wrapper.unmount()
+    })
+
+    it('keeps focus at the grid edges instead of moving off the map', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMapAttached()
+      await flushPromises()
+
+      // Last free seat of the last all-free Standard row: row right, and down into the HELD/SOLD row.
+      await focusSeat(wrapper, 118)
+      await wrapper.get('[data-seat-id="118"]').trigger('keydown', { key: 'ArrowRight' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('118')
+
+      await wrapper.get('[data-seat-id="118"]').trigger('keydown', { key: 'ArrowDown' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('118')
+
+      // VIP has a single row: up and down both leave the focus alone.
+      await focusSeat(wrapper, 201)
+      await wrapper.get('[data-seat-id="201"]').trigger('keydown', { key: 'ArrowUp' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('201')
+
+      await wrapper.get('[data-seat-id="201"]').trigger('keydown', { key: 'ArrowDown' })
+      await flushPromises()
+      expect(activeSeatId()).toBe('201')
+      expect(wrapper.findAll('button.seat').filter((seat) => seat.attributes('tabindex') === '0')).toHaveLength(1)
+
+      wrapper.unmount()
+    })
   })
 })

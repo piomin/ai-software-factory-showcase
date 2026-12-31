@@ -180,3 +180,73 @@ function messageOf(reason: unknown, unavailable: string): string {
   }
   return unavailable
 }
+
+/** One rendered row of a sector - the unit the keyboard grid navigation moves within (req 3.4). */
+export interface SeatRowLayout {
+  row: string
+  seats: Seat[]
+}
+
+/** Keys the roving-tabindex grid owns; every other key stays with the browser (req 3.4). */
+export type SeatNavigationKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End'
+
+/**
+ * Resolves the seat that should receive focus when `key` is pressed on `seat` inside the given
+ * sector rows (roving tabindex, req 3.4). Horizontal moves and Home/End stay in the current row
+ * and skip HELD/SOLD gaps by list position; vertical moves go to the selectable seat with the
+ * closest seat number in the adjacent existing row, so missing rows are skipped as well. `null`
+ * means focus must not move: grid edge, neighbor row without a selectable seat, or a seat that is
+ * not part of `rows`.
+ */
+export function resolveSeatFocus(rows: SeatRowLayout[], seat: Seat, key: SeatNavigationKey): Seat | null {
+  const rowIndex = rows.findIndex((candidate) => candidate.seats.some((s) => s.id === seat.id))
+  if (rowIndex === -1) {
+    return null
+  }
+  const rowSeats = rows[rowIndex].seats
+  const seatIndex = rowSeats.findIndex((candidate) => candidate.id === seat.id)
+  switch (key) {
+    case 'Home':
+      return rowSeats.find(isNavigableSeat) ?? null
+    case 'End':
+      return [...rowSeats].reverse().find(isNavigableSeat) ?? null
+    case 'ArrowLeft':
+      return scanRow(rowSeats, seatIndex, -1)
+    case 'ArrowRight':
+      return scanRow(rowSeats, seatIndex, 1)
+    case 'ArrowUp':
+      return closestSeatInRow(rows[rowIndex - 1], seat.number)
+    case 'ArrowDown':
+      return closestSeatInRow(rows[rowIndex + 1], seat.number)
+  }
+}
+
+function scanRow(rowSeats: Seat[], fromIndex: number, step: number): Seat | null {
+  for (let i = fromIndex + step; i >= 0 && i < rowSeats.length; i += step) {
+    if (isNavigableSeat(rowSeats[i])) {
+      return rowSeats[i]
+    }
+  }
+  return null
+}
+
+function closestSeatInRow(row: SeatRowLayout | undefined, number: number): Seat | null {
+  if (row === undefined) {
+    return null
+  }
+  let closest: Seat | null = null
+  for (const candidate of row.seats) {
+    if (!isNavigableSeat(candidate)) {
+      continue
+    }
+    if (closest === null || Math.abs(candidate.number - number) < Math.abs(closest.number - number)) {
+      closest = candidate
+    }
+  }
+  return closest
+}
+
+/** Only free seats take part in grid navigation; held and sold seats are gaps. */
+function isNavigableSeat(seat: Seat): boolean {
+  return seat.status === 'FREE'
+}
