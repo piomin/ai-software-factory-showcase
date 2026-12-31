@@ -19,6 +19,9 @@
  * exactly one seat and never has to cross every seat on the way to the summary; arrow keys move the
  * focus between seats (free seats only, gaps skipped), Home/End go to the first/last free seat of
  * the row and Enter/Space toggle the seat in focus (req 3.4, N3).
+ * On large plans (more than 20 rows across all sectors) a jump control above the map offers a sector
+ * and a row select plus a "Go" action that scrolls the sector's own scroll container to the row and
+ * moves the roving focus to its first seat; smaller plans never show it (req 3.3).
  *
  * On phones the seat grid scrolls inside its own container (`.seat-grid-scroll`, overflow-x: auto) so
  * the page itself never scrolls sideways from 360 to 1920 px; the row labels stay pinned to the left
@@ -32,7 +35,7 @@
  * customer learns about a finished event before trying to reserve (1.6). An event that fails to load
  * only degrades the header: the map stays usable and the header offers a retry.
  */
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { resolveSeatFocus, useSeatMap, type SeatNavigationKey } from '../composables/useSeatMap'
@@ -196,6 +199,70 @@ const layout = computed(() =>
   }),
 )
 
+/** Plans with more rows than this get the jump control; smaller ones stay uncluttered (req 3.3). */
+const ROW_JUMP_THRESHOLD = 20
+
+/** Rows shown across all sectors; the row count the jump control threshold is measured against. */
+const totalRows = computed(() => layout.value.reduce((sum, group) => sum + group.rows.length, 0))
+
+const showJumpControl = computed(() => totalRows.value > ROW_JUMP_THRESHOLD)
+
+const jumpSectorId = ref<number | null>(null)
+
+const jumpRow = ref('')
+
+/** The sector the row select and the jump act on; the first one until the customer picks another. */
+const jumpSector = computed(
+  () => layout.value.find((group) => group.sector.id === jumpSectorId.value) ?? layout.value[0] ?? null,
+)
+
+/** Rows of {@link jumpSector}; the options of the row select. */
+const jumpRows = computed(() => jumpSector.value?.rows ?? [])
+
+// Keeps the selects consistent: a newly chosen sector (or a reload) resets to its first row.
+watch(jumpRows, (rows) => {
+  if (!rows.some((row) => row.row === jumpRow.value)) {
+    jumpRow.value = rows[0]?.row ?? ''
+  }
+})
+
+/** Root element the jump control queries the sector grids through. */
+const mapRoot = ref<HTMLElement | null>(null)
+
+/**
+ * Scrolls the chosen sector's own scroll container to the chosen row and moves the roving focus to
+ * its first seat (the first free one, or its first seat when none is free) - req 3.3: on large
+ * plans the customer reaches a row without tabbing or arrowing across the whole grid.
+ */
+async function jumpToRow(): Promise<void> {
+  const group = jumpSector.value
+  if (group === null || jumpRow.value === '') {
+    return
+  }
+  const row = group.rows.find((candidate) => candidate.row === jumpRow.value)
+  if (row === undefined) {
+    return
+  }
+  const target = row.seats.find((seat) => seat.status === 'FREE') ?? row.seats[0]
+  if (target === undefined) {
+    return
+  }
+  activeSeatId.value = target.id
+  await nextTick()
+  const container = mapRoot.value?.querySelector(`.sector[data-sector-id="${group.sector.id}"] .seat-grid-scroll`)
+  if (!(container instanceof HTMLElement)) {
+    return
+  }
+  const rowElement = container.querySelector(`.seat-row[data-row="${row.row}"]`)
+  if (rowElement instanceof HTMLElement) {
+    rowElement.scrollIntoView({ block: 'nearest', inline: 'start' })
+  }
+  const seatElement = container.querySelector(`[data-seat-id="${target.id}"]`)
+  if (seatElement instanceof HTMLElement) {
+    seatElement.focus()
+  }
+}
+
 /** The seat the arrow keys last moved to; the grid collapses into this single tab stop (req 3.4). */
 const activeSeatId = ref<number | null>(null)
 
@@ -339,7 +406,7 @@ async function onReserve(): Promise<void> {
 </script>
 
 <template>
-  <section class="seat-map">
+  <section ref="mapRoot" class="seat-map">
     <header class="event-header">
       <RouterLink class="back-link" to="/">Back to events</RouterLink>
       <p v-if="eventLoading" class="event-loading">Loading event...</p>
@@ -391,13 +458,27 @@ async function onReserve(): Promise<void> {
             {{ inspectedSeat.sectorName }} &middot; Row {{ inspectedSeat.row }} &middot; Seat {{ inspectedSeat.number }} &middot; {{ formatPln(inspectedSeat.price) }}
           </p>
 
-          <div v-for="group in layout" :key="group.sector.id" class="sector">
+          <div v-if="showJumpControl" class="jump-control">
+            <label class="jump-label" for="jump-sector">Jump to sector</label>
+            <select id="jump-sector" v-model="jumpSectorId" class="jump-sector">
+              <option v-for="group in layout" :key="group.sector.id" :value="group.sector.id">
+                {{ group.sector.name }}
+              </option>
+            </select>
+            <label class="jump-label" for="jump-row">Row</label>
+            <select id="jump-row" v-model="jumpRow" class="jump-row">
+              <option v-for="row in jumpRows" :key="row.row" :value="row.row">{{ row.row }}</option>
+            </select>
+            <button class="jump-go" type="button" :disabled="jumpRow === ''" @click="jumpToRow">Go</button>
+          </div>
+
+          <div v-for="group in layout" :key="group.sector.id" class="sector" :data-sector-id="group.sector.id">
             <h3 class="sector-header">
               <span class="sector-name">{{ group.sector.name }}</span>
               <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
             </h3>
             <div class="seat-grid-scroll" @keydown="onGridKeydown">
-              <div v-for="row in group.rows" :key="row.row" class="seat-row">
+              <div v-for="row in group.rows" :key="row.row" class="seat-row" :data-row="row.row">
                 <span class="row-label">Row {{ row.row }}</span>
                 <button
                   v-for="seat in row.seats"
@@ -527,6 +608,18 @@ async function onReserve(): Promise<void> {
 
 .map-header {
   margin-bottom: 1rem;
+}
+
+.jump-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.jump-label {
+  font-weight: 600;
 }
 
 .sector {

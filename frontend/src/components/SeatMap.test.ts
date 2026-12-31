@@ -67,6 +67,21 @@ function seatMap(): SeatMapDto {
   }
 }
 
+/** 12 Standard rows (A-L) x2 free + 10 VIP rows (M-V) x1 free = 22 rows, over the jump threshold. */
+function largeSeatMap(): SeatMapDto {
+  const seats: Seat[] = []
+  const standardRows = 'ABCDEFGHIJKL'.split('')
+  standardRows.forEach((row, index) => {
+    seats.push(seat(1001 + index * 2, 1, 'Standard', row, 1, 'FREE', 50))
+    seats.push(seat(1001 + index * 2 + 1, 1, 'Standard', row, 2, 'FREE', 50))
+  })
+  'MNOPQRSTUV'.split('').forEach((row, index) => {
+    seats.push(seat(2001 + index, 2, 'VIP', row, 1, 'FREE', 129.99))
+  })
+  return { eventId: 7, sectors, seats }
+}
+
+
 const confirmed: Booking = {
   id: 42,
   eventId: 7,
@@ -973,6 +988,73 @@ describe('SeatMap', () => {
       expect(wrapper.findAll('button.seat').filter((seat) => seat.attributes('tabindex') === '0')).toHaveLength(1)
 
       wrapper.unmount()
+    })
+  })
+
+  describe('sector/row jump control (large plans)', () => {
+    afterEach(() => {
+      document.body.replaceChildren()
+    })
+
+    it('shows the control with the sectors and the rows of the selected sector above 20 rows', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: largeSeatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      expect(wrapper.find('.jump-control').exists()).toBe(true)
+      expect(wrapper.findAll('.jump-control option').map((option) => option.text())).toEqual([
+        'Standard',
+        'VIP',
+        ...'ABCDEFGHIJKL'.split(''),
+      ])
+
+      await wrapper.get('.jump-sector').setValue(2)
+      await flushPromises()
+      expect(wrapper.get('.jump-row').findAll('option').map((option) => option.text())).toEqual([
+        ...'MNOPQRSTUV'.split(''),
+      ])
+    })
+
+    it('moves the roving focus to the chosen row first seat and scrolls its grid on Go', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: largeSeatMap() } })
+
+      const scrollIntoView = vi.fn()
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      const wrapper = mountSeatMapAttached()
+      await flushPromises()
+
+      const firstSeatOfRowL = document.querySelector<HTMLElement>(
+        '.sector[data-sector-id="1"] .seat-row[data-row="L"] button',
+      )
+      expect(firstSeatOfRowL).not.toBeNull()
+
+      await wrapper.get('.jump-row').setValue('L')
+      await flushPromises()
+      await wrapper.get('.jump-go').trigger('click')
+      await flushPromises()
+
+      expect(scrollIntoView).toHaveBeenCalled()
+      expect(document.activeElement).toBe(firstSeatOfRowL)
+      expect(firstSeatOfRowL?.getAttribute('tabindex')).toBe('0')
+      expect(wrapper.findAll('button.seat').filter((seat) => seat.attributes('tabindex') === '0')).toHaveLength(1)
+
+      wrapper.unmount()
+      delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView
+    })
+
+    it('hides the jump control for plans of 20 rows or fewer', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      expect(wrapper.find('.jump-control').exists()).toBe(false)
+      expect(wrapper.findAll('select')).toHaveLength(0)
     })
   })
 })
