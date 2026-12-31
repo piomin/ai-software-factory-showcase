@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 import CancelBookingDialog from './CancelBookingDialog.vue'
@@ -59,9 +59,21 @@ function fetchCalls(): unknown[][] {
   return vi.mocked(globalThis.fetch).mock.calls
 }
 
+const hosts: HTMLDivElement[] = []
+
 function mountDialog(booking: Booking = pendingPayment): VueWrapper {
-  return mount(CancelBookingDialog, { props: { booking }, global: { plugins: [router] } })
+  // The shared dialog listens on `document`, so the tree has to live inside it for keyboard tests.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  return mount(CancelBookingDialog, { props: { booking }, attachTo: host, global: { plugins: [router], stubs: { teleport: true } } })
 }
+
+afterEach(() => {
+  for (const host of hosts.splice(0, hosts.length)) {
+    host.remove()
+  }
+})
 
 async function confirm(wrapper: VueWrapper): Promise<void> {
   await wrapper.get('button.confirm').trigger('click')
@@ -119,6 +131,19 @@ describe('CancelBookingDialog', () => {
     expect(wrapper.get('.cancel-confirmed').text()).toContain('cancelled')
     expect(wrapper.find('button.confirm').exists()).toBe(false)
     expect(wrapper.get('button.dismiss').text()).toBe('Close')
+  })
+
+  it('opens as a modal and Escape dismisses it without cancelling', async () => {
+    mockEndpoints({})
+    const wrapper = mountDialog()
+
+    expect(wrapper.get('[role="dialog"]').attributes('aria-modal')).toBe('true')
+
+    await wrapper.get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+
+    expect(wrapper.emitted('closed')).toHaveLength(1)
+    expect(wrapper.emitted('cancelled')).toBeUndefined()
+    expect(fetchCalls()).toHaveLength(0)
   })
 
   it('shows the service problem text and keeps confirming possible on a 409', async () => {

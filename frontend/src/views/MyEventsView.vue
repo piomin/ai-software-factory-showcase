@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /**
- * Organizer screen (req 7.1-7.4): the list from `MyEvents` plus the two pieces it only emits about -
- * the create/edit form and the cancel dialog. A "New event" opens an empty form, an edit first loads
- * the full event through `fetchMyEvent` because the list rows omit the description, and a cancel hands
- * the dialog the numbers it shows. After the form saved something or a cancellation was accepted the
- * list is remounted, so the organizer always sees the state the server has.
+ * Organizer screen (req 7.1-7.4, dialogs on the kit since 10.1-10.3 of #260): the wide list from
+ * `MyEvents` plus the two pieces it only emits about - the create/edit form and the cancel dialog,
+ * both of which are `BaseDialog`s themselves and mount only while open. A "New event" opens an empty
+ * form, an edit first loads the full event through `fetchMyEvent` because the list rows omit the
+ * description, and a cancel hands the dialog the numbers it shows. After the form saved something or a
+ * cancellation was accepted the list is remounted, so the organizer always sees the state the server
+ * has.
  */
 import { ref } from 'vue'
 
@@ -102,7 +104,7 @@ function messageOf(reason: unknown): string {
 
 <style scoped>
 .toolbar {
-  max-width: 720px;
+  max-width: 72rem;
   margin: 0 auto;
   display: flex;
   justify-content: flex-end;
@@ -110,7 +112,7 @@ function messageOf(reason: unknown): string {
 
 .error {
   color: #b00020;
-  max-width: 720px;
+  max-width: 72rem;
   margin: 0.5rem auto;
 }
 </style>

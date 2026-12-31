@@ -1,16 +1,24 @@
 <script setup lang="ts">
 /**
- * Create/edit form of the organizer area (req 7.3/7.4). Everything the organizer can fix locally is
- * checked before any request - one understandable message per invalid field, shown once the form was
- * submitted - and whatever the server decides comes back as Problem Details: a `400` names the
- * offending field in its `errors` map, so that message is rendered next to the field, while any other
- * rejection (capacity below what is sold, a frozen price, an outage) is shown as an error banner.
+ * Create/edit form of the organizer area (req 7.3/7.4, redesigned for 10.2 of #260). It opens as
+ * its own `BaseDialog`, so the list stays behind it and Escape or the close button dismiss it
+ * without saving. The fields are grouped into three sections - "About", "Place and time" and
+ * "Tickets" - and a live preview beside them shows the generated `EventPoster` and an event-card
+ * summary (name, formatted date, venue/city, price) that follows every keystroke; the poster is
+ * hashed from the id plus the typed name, so even a brand-new draft visibly re-draws.
  *
- * Editing a `PUBLISHED` event that already sold tickets keeps the price read-only, because the price
- * customers booked at is binding from the first reservation on (req 4.5); the unchanged price is still
- * sent so the rest of the event can be edited. The future-date rule is a client-side check only where
- * it applies (create and editing a draft, which still has to be publishable) - a published event may
- * already have started, and then the server is the one that speaks.
+ * Everything the organizer can fix locally is checked before any request - one understandable
+ * message per invalid field, shown once the form was submitted - and whatever the server decides
+ * comes back as Problem Details: a `400` names the offending field in its `errors` map, so that
+ * message is rendered next to the field, while any other rejection (capacity below what is sold, a
+ * frozen price, an outage) is shown as an error banner. The `EventInput` payload itself is
+ * unchanged.
+ *
+ * Editing a `PUBLISHED` event that already sold tickets keeps the price read-only, because the
+ * price customers booked at is binding from the first reservation on (req 4.5); the unchanged price
+ * is still sent so the rest of the event can be edited. The future-date rule is a client-side check
+ * only where it applies (create and editing a draft, which still has to be publishable) - a
+ * published event may already have started, and then the server is the one that speaks.
  */
 import { computed, ref } from 'vue'
 
@@ -22,6 +30,12 @@ import {
   type EventInput,
   type ManagedEvent,
 } from '../api/events'
+import { formatEventDate, formatPln, formatTimeOfDay } from '../utils/format'
+import BaseDialog from './ui/BaseDialog.vue'
+import EventPoster from './ui/EventPoster.vue'
+import FormField from './ui/FormField.vue'
+import TextInput from './ui/TextInput.vue'
+import Textarea from './ui/Textarea.vue'
 
 const NAME_MAX = 200
 const DESCRIPTION_MAX = 4000
@@ -41,11 +55,11 @@ const venue = ref(props.event?.venue ?? '')
 const city = ref(props.event?.city ?? '')
 const startsAt = ref(startsAtOf(props.event))
 /**
- * `v-model` on a `type="number"` input hands Vue a parsed number (or the raw text when it is not one),
- * so both are read back through `text` below instead of assuming a string.
+ * Price and capacity are kept as text so an unfinished or rejected value ("10.", "-5") stays
+ * exactly as typed while the validation below decides what to say about it.
  */
-const price = ref<string | number>(props.event === null ? '' : String(props.event.price))
-const capacity = ref<string | number>(props.event === null ? '' : String(props.event.capacity))
+const price = ref<string>(props.event === null ? '' : String(props.event.price))
+const capacity = ref<string>(props.event === null ? '' : String(props.event.capacity))
 
 const submitted = ref(false)
 const pending = ref(false)
@@ -121,6 +135,21 @@ const visibleStartsAtError = computed(() => shown(startsAtError, 'startsAt'))
 const visiblePriceError = computed(() => shown(priceError, 'price'))
 const visibleCapacityError = computed(() => shown(capacityError, 'capacity'))
 
+const previewName = computed(() => (name.value.trim() === '' ? 'Your event name' : name.value.trim()))
+const previewDate = computed(
+  () => `${formatEventDate(startsAt.value.slice(0, 10))} · ${formatTimeOfDay(startsAt.value)}`,
+)
+const previewPlace = computed(
+  () =>
+    `${venue.value.trim() === '' ? 'Venue' : venue.value.trim()} · ` +
+    `${city.value.trim() === '' ? 'City' : city.value.trim()}`,
+)
+const previewPrice = computed(() =>
+  priceError.value === null ? formatPln(Number(priceText.value)) : formatPln(0),
+)
+/** An unsaved event has no id yet, so its preview poster hashes from this stable stand-in instead. */
+const previewPosterId = computed(() => (props.event === null ? 'new-event' : String(props.event.id)))
+
 async function onSubmit(): Promise<void> {
   if (pending.value) {
     return
@@ -184,6 +213,11 @@ function shown(local: { value: string | null }, field: string): string | null {
   return fromServer ?? (submitted.value ? local.value : null)
 }
 
+/** `aria-describedby` for the native controls, mirroring what the kit fields wire up automatically. */
+function describedBy(error: string | null, inputId: string): string | undefined {
+  return error === null ? undefined : `${inputId}-error`
+}
+
 /** Trims an ISO date-time down to what a `datetime-local` input can hold (`YYYY-MM-DDTHH:mm`). */
 function startsAtOf(event: ManagedEvent | null): string {
   return event === null ? '' : event.startsAt.slice(0, 16)
@@ -191,104 +225,183 @@ function startsAtOf(event: ManagedEvent | null): string {
 </script>
 
 <template>
-  <section class="event-form">
-    <h2>{{ editing ? 'Edit event' : 'New event' }}</h2>
-    <form novalidate :aria-label="editing ? 'Edit event' : 'New event'" @submit.prevent="onSubmit">
+  <BaseDialog
+    :open="true"
+    :title="editing ? 'Edit event' : 'New event'"
+    close-label="Close the form without saving"
+    @close="emit('closed')"
+  >
+    <div class="event-form">
       <p v-if="formError !== null" class="error form-error" role="alert">{{ formError }}</p>
 
-      <div class="field">
-        <label for="event-name">Name</label>
-        <input id="event-name" v-model="name" name="name" type="text" />
-        <p v-if="visibleNameError !== null" class="error name-error">{{ visibleNameError }}</p>
-      </div>
+      <form novalidate :aria-label="editing ? 'Edit event' : 'New event'" @submit.prevent="onSubmit">
+        <fieldset class="fieldset">
+          <legend>About</legend>
 
-      <div class="field">
-        <label for="event-description">Description</label>
-        <textarea id="event-description" v-model="description" name="description" rows="4" />
-        <p v-if="visibleDescriptionError !== null" class="error description-error">
-          {{ visibleDescriptionError }}
-        </p>
-      </div>
+          <FormField id="event-name" label="Name" :error="visibleNameError" required>
+            <TextInput v-model="name" name="name" />
+          </FormField>
 
-      <div class="field">
-        <label for="event-venue">Venue</label>
-        <input id="event-venue" v-model="venue" name="venue" type="text" />
-        <p v-if="visibleVenueError !== null" class="error venue-error">{{ visibleVenueError }}</p>
-      </div>
+          <FormField id="event-description" label="Description" :error="visibleDescriptionError">
+            <Textarea v-model="description" name="description" rows="4" />
+          </FormField>
+        </fieldset>
 
-      <div class="field">
-        <label for="event-city">City</label>
-        <input id="event-city" v-model="city" name="city" type="text" />
-        <p v-if="visibleCityError !== null" class="error city-error">{{ visibleCityError }}</p>
-      </div>
+        <fieldset class="fieldset">
+          <legend>Place and time</legend>
 
-      <div class="field">
-        <label for="event-starts-at">Date and time</label>
-        <input id="event-starts-at" v-model="startsAt" name="startsAt" type="datetime-local" />
-        <p v-if="visibleStartsAtError !== null" class="error starts-at-error">{{ visibleStartsAtError }}</p>
-      </div>
+          <FormField id="event-venue" label="Venue" :error="visibleVenueError" required>
+            <TextInput v-model="venue" name="venue" />
+          </FormField>
 
-      <div class="field">
-        <label for="event-price">Price (PLN)</label>
-        <input
-          id="event-price"
-          v-model="price"
-          name="price"
-          type="number"
-          min="0"
-          step="0.01"
-          :readonly="priceFrozen"
-        />
-        <p v-if="priceFrozen" class="hint price-hint">
-          The price is frozen while tickets are sold, so it cannot be changed.
-        </p>
-        <p v-if="visiblePriceError !== null" class="error price-error">{{ visiblePriceError }}</p>
-      </div>
+          <FormField id="event-city" label="City" :error="visibleCityError" required>
+            <TextInput v-model="city" name="city" />
+          </FormField>
 
-      <div class="field">
-        <label for="event-capacity">Capacity</label>
-        <input id="event-capacity" v-model="capacity" name="capacity" type="number" min="1" step="1" />
-        <p v-if="visibleCapacityError !== null" class="error capacity-error">
-          {{ visibleCapacityError }}
-        </p>
-      </div>
+          <FormField id="event-starts-at" label="Date and time" :error="visibleStartsAtError" required>
+            <input
+              id="event-starts-at"
+              v-model="startsAt"
+              name="startsAt"
+              type="datetime-local"
+              :aria-invalid="visibleStartsAtError !== null ? 'true' : undefined"
+              :aria-describedby="describedBy(visibleStartsAtError, 'event-starts-at')"
+            />
+          </FormField>
+        </fieldset>
 
-      <div class="form-actions">
-        <button type="submit" class="save" :disabled="pending">
-          {{ editing ? 'Save changes' : 'Create event' }}
-        </button>
-        <button type="button" class="close" @click="emit('closed')">Cancel</button>
-      </div>
-    </form>
-  </section>
+        <fieldset class="fieldset">
+          <legend>Tickets</legend>
+
+          <FormField
+            id="event-price"
+            label="Price (PLN)"
+            :hint="priceFrozen ? 'The price is frozen while tickets are sold, so it cannot be changed.' : undefined"
+            :error="visiblePriceError"
+            required
+          >
+            <input
+              id="event-price"
+              v-model="price"
+              name="price"
+              type="number"
+              min="0"
+              step="0.01"
+              :readonly="priceFrozen"
+              :aria-invalid="visiblePriceError !== null ? 'true' : undefined"
+              :aria-describedby="describedBy(visiblePriceError, 'event-price')"
+            />
+          </FormField>
+
+          <FormField id="event-capacity" label="Capacity" :error="visibleCapacityError" required>
+            <input
+              id="event-capacity"
+              v-model="capacity"
+              name="capacity"
+              type="number"
+              min="1"
+              step="1"
+              :aria-invalid="visibleCapacityError !== null ? 'true' : undefined"
+              :aria-describedby="describedBy(visibleCapacityError, 'event-capacity')"
+            />
+          </FormField>
+        </fieldset>
+
+        <div class="form-actions">
+          <button type="submit" class="save" :disabled="pending">
+            {{ editing ? 'Save changes' : 'Create event' }}
+          </button>
+          <button type="button" class="close" @click="emit('closed')">Cancel</button>
+        </div>
+      </form>
+
+      <aside class="preview" aria-label="Event preview">
+        <p class="preview-heading">Preview</p>
+        <EventPoster class="preview-poster" :event-id="previewPosterId" :name="previewName" size="card" />
+        <div class="preview-card">
+          <p class="preview-name">{{ previewName }}</p>
+          <p class="preview-date">{{ previewDate }}</p>
+          <p class="preview-place">{{ previewPlace }}</p>
+          <p class="preview-price">{{ previewPrice }}</p>
+        </div>
+      </aside>
+    </div>
+  </BaseDialog>
 </template>
 
 <style scoped>
 .event-form {
-  max-width: 32rem;
-  margin: 1.5rem auto 0;
-  padding: 1rem;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-}
-
-.field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.75rem;
+  gap: 1rem;
+}
+
+.fieldset {
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+}
+
+.fieldset legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.fieldset input[type='datetime-local'],
+.fieldset input[type='number'] {
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+  padding: 0.5rem;
 }
 
 .error {
   color: #b00020;
 }
 
-.hint {
-  color: #555;
-  font-style: italic;
-}
-
 .form-actions button + button {
   margin-left: 0.5rem;
+}
+
+.preview {
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.preview-heading {
+  font-weight: 600;
+  margin: 0;
+}
+
+.preview-poster {
+  max-width: 20rem;
+}
+
+.preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.preview-card p {
+  margin: 0;
+}
+
+.preview-name {
+  font-weight: 600;
+}
+
+.preview-date,
+.preview-place {
+  color: #555;
+  font-size: 0.875rem;
 }
 </style>
