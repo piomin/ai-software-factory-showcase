@@ -7,6 +7,7 @@ import {
   type UnavailableSeat,
 } from '../api/bookings'
 import { fetchSeatMap, type Seat, type SeatSector } from '../api/seats'
+import { useAuth } from './useAuth'
 
 /** Selecting more than this many seats is refused outright (6.2/6.3, 1.4). */
 export const MIN_SEATS = 1
@@ -97,6 +98,8 @@ function isSeatId(candidate: unknown): candidate is number {
    * entry is removed and ignored instead of crashing (5.1).
    */
 export function useSeatMap(eventId: number) {
+  /** Signed-in account, read for the client-side label of a reservation (6.5); never sent. */
+  const { profile } = useAuth()
   const sectors = ref<SeatSector[]>([])
   const seats = ref<Seat[]>([])
   const loading = ref(true)
@@ -325,9 +328,12 @@ export function useSeatMap(eventId: number) {
   }
 
   /**
-   * Places the booking; the customer name is not collected client-side anymore (N1). A call made
-   * while one is already in flight is refused outright - the guard lives here as well as on the
-   * button, so a repeated click reaches neither the API nor the reset of the conflict state (4.6/8.3).
+   * Places the booking under the signed-in account's display name (6.5). No screen asks for a
+   * customer name anymore, and the name is *not* sent either (N2): `createBookingWithSeats` keeps the
+   * parameter client-side only because the owner is the identity the gateway read from the token.
+   * A call made while one is already in flight is refused outright - the guard lives here as well as
+   * on the button, so a repeated click reaches neither the API nor the reset of the conflict state
+   * (4.6/8.3).
    */
   async function reserve(): Promise<Booking | null> {
     if (reserving.value) {
@@ -341,7 +347,9 @@ export function useSeatMap(eventId: number) {
     }
     reserving.value = true
     try {
-      const booking = await createBookingWithSeats(eventId, '', [...selectedIds.value])
+      const booking = await createBookingWithSeats(eventId, profile.value?.displayName ?? '', [
+        ...selectedIds.value,
+      ])
       created.value = booking
       clearPersistedSelection()
       return booking

@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ApiError, createBookingWithSeats, type Booking } from '../api/bookings'
 import { fetchSeatMap } from '../api/seats'
 import type { Seat, SeatMap as SeatMapDto } from '../api/seats'
+import { setProfile } from './useAuth'
 import {
   BOOKING_UNAVAILABLE,
   MAX_SEATS,
@@ -62,6 +63,7 @@ describe('useSeatMap', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
+    setProfile(null)
   })
 
   it('refuses to add an eleventh seat and exposes the exact limit message', async () => {
@@ -116,7 +118,20 @@ describe('useSeatMap', () => {
     expect(map.reserveDisabledReason.value).toBe('Select at least one seat')
   })
 
-  it('reserves without a client-side customer name, keeping the API signature', async () => {
+  it('names the reservation after the signed-in account, keeping the API signature', async () => {
+    const map = await setupWithSeatMap(3)
+    setProfile({ email: 'ada@example.com', displayName: 'Ada Lovelace' })
+    vi.mocked(createBookingWithSeats).mockResolvedValue({ id: 42 } as Awaited<
+      ReturnType<typeof createBookingWithSeats>
+    >)
+
+    map.toggleSeat(map.seats.value[0])
+    await map.reserve()
+
+    expect(createBookingWithSeats).toHaveBeenCalledWith(7, 'Ada Lovelace', [101])
+  })
+
+  it('reserves with an empty name while no profile is loaded, still keeping the API signature', async () => {
     const map = await setupWithSeatMap(3)
     vi.mocked(createBookingWithSeats).mockResolvedValue({ id: 42 } as Awaited<
       ReturnType<typeof createBookingWithSeats>

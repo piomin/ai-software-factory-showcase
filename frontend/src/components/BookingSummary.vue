@@ -1,27 +1,83 @@
 <script setup lang="ts">
 /**
- * Presentational summary of one reservation (req 4.5/6.5): id, status, expiry, the booked seats
- * (sector, row and number) and the total. Bookings created before seat selection carry no `seats`,
- * so those fall back to the legacy ticket-count line and never render an empty seat list.
+ * Presentational summary shared by the booking screens - two modes, one component (req 6.3, 4.5/6.5).
+ *
+ * `selection` renders the seats chosen on the seat map with a price per line and the running total:
+ * the sticky side panel on desktop and the bottom bar on phones. It owns no state and no action of its
+ * own - the customer's controls come through slots: `seat-actions` gets one line's seat (the remove
+ * button), `below-seats` sits between the list and the total (clear all) and `actions` below the total
+ * (reserve plus its messages). `expanded` is the phone affordance: while it is false the seat list,
+ * the empty hint and the `below-seats` slot are hidden by a media query, so the bar shows only the
+ * count, the total and the actions until the customer opens it.
+ *
+ * `booking` renders a placed reservation: id, status, expiry, the booked seats (sector, row, number)
+ * and the total. Bookings created before seat selection carry no `seats`, so those fall back to the
+ * legacy ticket-count line and never render an empty seat list.
  */
 import { computed } from 'vue'
 
 import { formatPln } from '../utils/formatPrice'
 import type { Booking, SeatOnBooking } from '../api/bookings'
 
-interface BookingSummaryProps {
-  booking: Booking
+/**
+ * The seats of a pre-booking selection, in the very shape the booking API exposes them
+ * (`SeatOnBooking`), so one list template serves both the chosen seats and the booked ones.
+ */
+interface SelectionSeats {
+  seats: SeatOnBooking[]
+  total: number
 }
 
-const props = defineProps<BookingSummaryProps>()
+interface BookingSummaryProps {
+  booking?: Booking
+  /** Seats chosen on the map with their total; renders the selection mode when given. */
+  selection?: SelectionSeats
+  /** Line shown instead of the list while nothing is selected. */
+  emptyText?: string
+  /** Whether the seat list is expanded; only consulted on phone widths. */
+  expanded?: boolean
+}
 
-const seats = computed<SeatOnBooking[]>(() => props.booking.seats ?? [])
+const props = withDefaults(defineProps<BookingSummaryProps>(), {
+  booking: undefined,
+  emptyText: 'Select seats on the map',
+  expanded: true,
+})
+
+const seats = computed<SeatOnBooking[]>(() => props.booking?.seats ?? [])
 const hasSeats = computed(() => seats.value.length > 0)
-const legacyTickets = computed(() => `${props.booking.tickets} ${props.booking.tickets === 1 ? 'ticket' : 'tickets'}`)
+const legacyTickets = computed(
+  () => `${props.booking?.tickets ?? 0} ${props.booking?.tickets === 1 ? 'ticket' : 'tickets'}`,
+)
+
+const selectionSeats = computed<SeatOnBooking[]>(() => props.selection?.seats ?? [])
+const selectionCount = computed(() => {
+  const count = selectionSeats.value.length
+  return `${count} ${count === 1 ? 'seat' : 'seats'} selected`
+})
 </script>
 
 <template>
-  <dl class="booking-summary">
+  <section v-if="selection !== undefined" class="summary-panel" :class="{ 'is-collapsed': !expanded }">
+    <p class="selection-count tabular-figures">{{ selectionCount }}</p>
+    <p v-if="selectionSeats.length === 0" class="summary-empty">{{ emptyText }}</p>
+    <ul v-else class="booking-seats">
+      <li v-for="seat in selectionSeats" :key="seat.seatId" class="booking-seat selected-seat">
+        <span class="booking-seat-sector">{{ seat.sectorName }}</span>
+        <span class="booking-seat-row">Row {{ seat.row }}</span>
+        <span class="booking-seat-number">Seat {{ seat.number }}</span>
+        <span class="booking-seat-price tabular-figures">{{ formatPln(seat.price) }}</span>
+        <slot name="seat-actions" :seat="seat" />
+      </li>
+    </ul>
+    <div class="summary-extra">
+      <slot name="below-seats" />
+    </div>
+    <p class="total tabular-figures">Total: {{ formatPln(selection.total) }}</p>
+    <slot name="actions" />
+  </section>
+
+  <dl v-else-if="booking !== undefined" class="booking-summary">
     <dt>Reservation number</dt>
     <dd class="booking-id">{{ booking.id }}</dd>
     <dt>Status</dt>
@@ -50,11 +106,63 @@ const legacyTickets = computed(() => `${props.booking.tickets} ${props.booking.t
 </template>
 
 <style scoped>
+.summary-panel {
+  color: var(--color-text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.selection-count {
+  font-weight: 600;
+  margin: 0;
+}
+
+.summary-empty {
+  color: var(--color-text-muted);
+  font-style: italic;
+  margin: 0;
+}
+
+.booking-seats {
+  list-style: none;
+  margin: 0;
+  max-height: 12rem;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.booking-seat {
+  align-items: center;
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.selected-seat {
+  border-bottom: 1px solid var(--color-border-control);
+  padding-block: var(--space-2xs);
+}
+
+.booking-seat-price {
+  margin-left: auto;
+}
+
+.summary-extra:empty {
+  display: none;
+}
+
+.total {
+  border-top: 1px solid var(--color-border-control);
+  font-weight: 600;
+  margin: 0;
+  padding-top: var(--space-xs);
+}
+
 .booking-summary {
   display: grid;
+  gap: var(--space-2xs) var(--space-m);
   grid-template-columns: auto 1fr;
-  gap: 0.25rem 1rem;
-  margin: 0 0 1rem;
+  margin: 0 0 var(--space-m);
 }
 
 .booking-summary dt {
@@ -65,14 +173,18 @@ const legacyTickets = computed(() => `${props.booking.tickets} ${props.booking.t
   margin: 0;
 }
 
-.booking-seats {
-  list-style: none;
-  padding: 0;
-  margin: 0;
+.booking-seat-sector,
+.booking-seat-row,
+.booking-seat-number {
+  color: var(--color-text);
 }
 
-.booking-seat {
-  display: flex;
-  gap: 0.75rem;
+/* Phone bottom bar: the collapsed panel keeps the count, the total and the actions only (6.3). */
+@media (max-width: 30rem) {
+  .is-collapsed .booking-seats,
+  .is-collapsed .summary-empty,
+  .is-collapsed .summary-extra {
+    display: none;
+  }
 }
 </style>
