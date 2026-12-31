@@ -8,10 +8,10 @@
  * global handler that sends the user to the login screen with this page as redirect target (6.5).
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import BaseButton from '../components/ui/BaseButton.vue'
-import { ApiError, createBooking, type Booking } from '../api/bookings'
+import { ApiError, createBooking } from '../api/bookings'
 import { fetchEvent, type Event } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
 
@@ -23,6 +23,7 @@ const BOOKING_UNAVAILABLE = 'Booking is temporarily unavailable, please try agai
 const EVENT_UNAVAILABLE = 'Event details are temporarily unavailable, please try again later'
 
 const route = useRoute()
+const router = useRouter()
 const eventId = Number(route.params.eventId)
 
 const event = ref<Event | null>(null)
@@ -33,7 +34,6 @@ const tickets = ref(String(MIN_TICKETS))
 const ticketsError = ref<string | null>(null)
 const submitting = ref(false)
 const submitError = ref<string | null>(null)
-const created = ref<Booking | null>(null)
 
 /** The typed count as an integer, or `null` while the field holds nothing usable (blank, half, junk). */
 const typedCount = computed<number | null>(() => {
@@ -84,7 +84,8 @@ async function onSubmit(): Promise<void> {
   }
   submitting.value = true
   try {
-    created.value = await createBooking({ eventId, tickets: count })
+    const placed = await createBooking({ eventId, tickets: count })
+    await router.replace({ name: 'booking-details', params: { id: placed.id } })
   } catch (reason: unknown) {
     submitError.value = messageOf(reason, BOOKING_UNAVAILABLE)
   } finally {
@@ -121,7 +122,7 @@ function messageOf(reason: unknown, unavailable: string): string {
         <dd class="event-available">{{ event.availableTickets }} tickets</dd>
       </dl>
 
-      <form v-if="created === null" class="booking-form" novalidate @submit.prevent="onSubmit">
+      <form class="booking-form" novalidate @submit.prevent="onSubmit">
         <label for="tickets">Tickets</label>
         <div class="stepper">
           <BaseButton
@@ -158,19 +159,6 @@ function messageOf(reason: unknown, unavailable: string): string {
         <p v-if="submitError" class="error submit-error" role="alert">{{ submitError }}</p>
         <button type="submit" class="confirm" :disabled="submitting">Book</button>
       </form>
-
-      <section v-else class="confirmation">
-        <h3>Reservation placed</h3>
-        <dl>
-          <dt>Status</dt>
-          <dd class="booking-status">{{ created.status }}</dd>
-          <dt>Tickets</dt>
-          <dd class="booking-tickets">{{ created.tickets }}</dd>
-          <dt>Amount</dt>
-          <dd class="booking-amount">{{ formatPln(created.amount) }}</dd>
-        </dl>
-        <RouterLink class="reservation-link" :to="`/my-reservations/${created.id}`">View reservation</RouterLink>
-      </section>
     </template>
   </section>
 </template>
@@ -229,22 +217,6 @@ function messageOf(reason: unknown, unavailable: string): string {
 .form-total {
   color: var(--color-text);
   font-weight: 600;
-  margin: 0;
-}
-
-.confirmation {
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-s);
-  padding: var(--space-m);
-}
-
-.confirmation dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--space-2xs) var(--space-m);
-}
-
-.confirmation dd {
   margin: 0;
 }
 
