@@ -123,4 +123,24 @@ describe('RegisterForm', () => {
     expect(wrapper.get('a.login-link').attributes('href')).toBe('/login')
     expect(wrapper.find('form').exists()).toBe(false)
   })
+
+  it('keeps the redirect query on the confirmation login link', async () => {
+    await router.replace('/register?redirect=/events/7/seats')
+    mockResponse(201, account)
+
+    const wrapper = mountForm()
+    await submitForm(wrapper, {})
+
+    expect(wrapper.get('a.login-link').attributes('href')).toBe('/login?redirect=/events/7/seats')
+  })
+
+  it.each([['https://evil.example'], ['//evil']])('drops the unsafe redirect %s from the login link', async (bad) => {
+    await router.replace(`/register?redirect=${bad}`)
+    mockResponse(201, account)
+
+    const wrapper = mountForm()
+    await submitForm(wrapper, {})
+
+    expect(wrapper.get('a.login-link').attributes('href')).toBe('/login')
+  })
 })

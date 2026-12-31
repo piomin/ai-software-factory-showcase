@@ -114,4 +114,30 @@ describe('LoginForm', () => {
 
     expect(router.currentRoute.value.path).toBe('/')
   })
+
+  it('carries the redirect query onto the register link', async () => {
+    await router.replace('/login?redirect=/events/7/seats')
+
+    const wrapper = mountForm()
+
+    expect(wrapper.get('a.register-link').attributes('href')).toBe('/register?redirect=/events/7/seats')
+  })
+
+  it('lands on the seat map after logging in with a seat-map redirect', async () => {
+    await router.replace('/login?redirect=/events/7/seats')
+    mockResponse(200, authResult)
+
+    const wrapper = mountForm()
+    await signInAttempt(wrapper)
+
+    expect(router.currentRoute.value.path).toBe('/events/7/seats')
+  })
+
+  it('drops an unsafe redirect from the register link', async () => {
+    await router.replace('/login?redirect=https://evil.example')
+
+    const wrapper = mountForm()
+
+    expect(wrapper.get('a.register-link').attributes('href')).toBe('/register')
+  })
 })

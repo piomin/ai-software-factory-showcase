@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '../api/auth'
 import { useAuth } from '../composables/useAuth'
+import { redirectQuery, safeRedirect } from '../utils/redirect'
 
 /**
  * Sign-in form (req 6.1). A 4xx is reported with the Problem Details `detail` from the account
@@ -24,12 +25,11 @@ const pending = ref(false)
 
 /** Same-origin absolute paths only, mirroring the router guard so `?redirect=` cannot leave the app. */
 function redirectTarget(): string {
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : null
-  if (redirect === null || !redirect.startsWith('/') || redirect.startsWith('//')) {
-    return '/'
-  }
-  return redirect
+  return safeRedirect(route.query.redirect) ?? '/'
 }
+
+/** Register link that forwards the (validated) redirect so a new customer keeps their target. */
+const registerTo = computed(() => ({ path: '/register', query: redirectQuery(route.query.redirect) }))
 
 function failureMessage(reason: unknown): string {
   if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
@@ -65,7 +65,7 @@ async function onSubmit(): Promise<void> {
       <input id="login-password" v-model="password" name="password" type="password" autocomplete="current-password" />
     </div>
     <button type="submit" :disabled="pending">Log in</button>
-    <p class="hint">No account yet? <RouterLink to="/register">Register</RouterLink></p>
+    <p class="hint">No account yet? <RouterLink class="register-link" :to="registerTo">Register</RouterLink></p>
   </form>
 </template>
 

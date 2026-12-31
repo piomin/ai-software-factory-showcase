@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type NavigationGuard, type RouteRecordRaw } from 'vue-router'
 
 import { setOnUnauthorized, useAuth } from './composables/useAuth'
+import { safeRedirect } from './utils/redirect'
 import EventListView from './views/EventListView.vue'
 import LoginView from './views/LoginView.vue'
 import RegisterView from './views/RegisterView.vue'
@@ -42,14 +43,6 @@ export const router = createRouter({
   history: createWebHistory(),
   routes,
 })
-
-/** Only same-origin absolute paths may be used as a post-login redirect target. */
-function safeRedirect(redirect: unknown): string | null {
-  if (typeof redirect !== 'string' || !redirect.startsWith('/') || redirect.startsWith('//')) {
-    return null
-  }
-  return redirect
-}
 
 /**
  * Sends unauthenticated users to the login screen with the wanted target in `redirect` (6.2) and,
