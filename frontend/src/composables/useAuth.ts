@@ -9,6 +9,7 @@ import {
   type UserRole,
 } from '../api/auth'
 import { registerAuthContext } from '../api/http'
+import { clearSeatSelections } from './useSeatMap'
 
 /**
  * Client-side session state (req 2.1-2.4). The token is kept in module-level refs so every
@@ -62,7 +63,9 @@ export async function login(email: string, password: string): Promise<AuthResult
 /**
  * Discards the token (2.4): the server keeps no session, so clearing the stored token is what
  * logs the user out and guarantees the header is no longer sent. A failing call is ignored - the
- * local session is cleared either way, so a logout can never leave a stale token behind.
+ * local session is cleared either way, so a logout can never leave a stale token behind. Every
+ * persisted seat selection goes with the session (5.2); a 401 instead keeps them, so the
+ * selection survives the re-login round-trip an expired token forces (5.1).
  */
 export async function logout(): Promise<void> {
   try {
@@ -73,6 +76,7 @@ export async function logout(): Promise<void> {
     storeToken(null)
     storeProfile(null)
     storeRole(null)
+    clearSeatSelections()
   }
 }
 

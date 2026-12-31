@@ -61,6 +61,7 @@ async function setupWithSeatMap(count: number) {
 describe('useSeatMap', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionStorage.clear()
   })
 
   it('refuses to add an eleventh seat and exposes the exact limit message', async () => {
@@ -196,6 +197,7 @@ describe('useSeatMap', () => {
     expect(map.refreshError.value).toBe(SEAT_MAP_UNAVAILABLE)
     expect(map.loadError.value).toBeNull()
     expect(map.selectedIds.value).toEqual([102])
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[102]')
     expect(map.prunedSeats.value).toHaveLength(0)
   })
 
@@ -348,6 +350,87 @@ describe('useSeatMap', () => {
     map.toggleSeat(map.seats.value[1])
     map.clearSelection()
     expect(map.selectedIds.value).toEqual([])
+  })
+
+  it('persists toggled seat ids under the event-scoped key and refreshes the entry on every change', async () => {
+    const map = await setupWithSeatMap(3)
+
+    map.toggleSeat(map.seats.value[0])
+    map.toggleSeat(map.seats.value[1])
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[101,102]')
+
+    map.toggleSeat(map.seats.value[0])
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[102]')
+
+    map.clearSelection()
+    expect(sessionStorage.getItem('seat-selection:7')).toBeNull()
+  })
+
+  it('restores the persisted selection on a fresh mount and never applies another event entry', async () => {
+    sessionStorage.setItem('seat-selection:7', '[101,103]')
+    sessionStorage.setItem('seat-selection:8', '[102]')
+
+    const map = await setupWithSeatMap(5)
+
+    expect(map.selectedIds.value).toEqual([101, 103])
+    expect(map.selectedSeats.value).toHaveLength(2)
+    expect(map.total.value).toBe(100)
+    expect(map.prunedSeats.value).toHaveLength(0)
+    expect(sessionStorage.getItem('seat-selection:8')).toBe('[102]')
+  })
+
+  it('drops a restored seat that is no longer free during the first load and names it through prunedSeats', async () => {
+    sessionStorage.setItem('seat-selection:7', '[101,102]')
+    const taken = seatMapDto(3)
+    taken.seats[1] = { ...taken.seats[1], status: 'SOLD' }
+    vi.mocked(fetchSeatMap).mockResolvedValue(taken)
+
+    const map = withSetup()
+    await flushPromises()
+
+    expect(map.selectedIds.value).toEqual([101])
+    expect(map.prunedSeats.value).toHaveLength(1)
+    expect(map.prunedSeats.value[0]).toMatchObject({ id: 102, sectorName: 'Standard', row: 'A', number: 102 })
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[101]')
+  })
+
+  it('removes the key after a successful reservation', async () => {
+    const map = await setupWithSeatMap(3)
+    vi.mocked(createBookingWithSeats).mockResolvedValue({ id: 42 } as Awaited<
+      ReturnType<typeof createBookingWithSeats>
+    >)
+    map.toggleSeat(map.seats.value[0])
+    expect(sessionStorage.getItem('seat-selection:7')).toBe('[101]')
+
+    await map.reserve()
+
+    expect(sessionStorage.getItem('seat-selection:7')).toBeNull()
+  })
+
+  it.each(['not-json', '{"ids":[101]}', '[101,"102"]', '[1.5]'])(
+    'removes and ignores a corrupt persisted entry %s without crashing',
+    async (corrupt) => {
+      sessionStorage.setItem('seat-selection:7', corrupt)
+
+      const map = await setupWithSeatMap(3)
+
+      expect(map.selectedIds.value).toEqual([])
+      expect(map.canReserve.value).toBe(false)
+      expect(map.loadError.value).toBeNull()
+      expect(sessionStorage.getItem('seat-selection:7')).toBeNull()
+    },
+  )
+
+  it('caps a tampered persisted entry at MAX_SEATS restored ids', async () => {
+    sessionStorage.setItem(
+      'seat-selection:7',
+      JSON.stringify(Array.from({ length: MAX_SEATS + 2 }, (_, i) => 101 + i)),
+    )
+
+    const map = await setupWithSeatMap(MAX_SEATS + 2)
+
+    expect(map.selectedIds.value).toHaveLength(MAX_SEATS)
+    expect(map.canReserve.value).toBe(true)
   })
 })
 
