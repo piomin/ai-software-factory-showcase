@@ -65,6 +65,22 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.params.id).toBe('42')
   })
 
+  it('sends an unauthenticated visitor away from the my-tickets page', async () => {
+    await router.push('/my-reservations/42/tickets')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/my-reservations/42/tickets')
+  })
+
+  it('allows an authenticated user through to the my-tickets page', async () => {
+    signIn()
+
+    await router.push('/my-reservations/42/tickets')
+
+    expect(router.currentRoute.value.name).toBe('my-tickets')
+    expect(router.currentRoute.value.params.id).toBe('42')
+  })
+
   it('keeps the full path (with query) as the redirect target', async () => {
     await router.push('/bookings/42?tab=tickets')
 

@@ -180,6 +180,21 @@ describe('MyReservationsView', () => {
     expect(links.map((link) => link.attributes('href'))).toEqual(['/my-reservations/42', '/my-reservations/41'])
   })
 
+  it('offers the tickets page only for confirmed reservations', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: { status: 200, body: [newest, oldest] },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.booking-row')
+    expect(rows[0]?.find('.tickets-link').exists()).toBe(false)
+    expect(rows[1]?.get('.tickets-link').attributes('href')).toBe('/my-reservations/41/tickets')
+  })
+
   it('falls back to the event id when the event cannot be resolved', async () => {
     await signInAtMyReservations()
     mockEndpoints({

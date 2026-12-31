@@ -93,6 +93,11 @@ function messageOf(reason: unknown): string {
           <td class="status">{{ booking.status }}</td>
           <td>
             <RouterLink class="details-link" :to="`/my-reservations/${booking.id}`">View</RouterLink>
+            <RouterLink
+              v-if="booking.status === 'CONFIRMED'"
+              class="tickets-link"
+              :to="`/my-reservations/${booking.id}/tickets`"
+            >Tickets</RouterLink>
           </td>
         </tr>
       </tbody>

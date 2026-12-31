@@ -241,6 +241,32 @@ describe('BookingDetails', () => {
     expect(wrapper.find('.booking-seats').exists()).toBe(false)
   })
 
+  it('links a confirmed reservation to its tickets page', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: paidBooking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.my-tickets-link').attributes('href')).toBe('/my-reservations/42/tickets')
+  })
+
+  it('offers no tickets link while the reservation still has to be paid', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.find('.my-tickets-link').exists()).toBe(false)
+  })
+
   it('shows a not-found message when the booking belongs to another customer (404)', async () => {
     await signInAtDetails()
     mockEndpoints({
