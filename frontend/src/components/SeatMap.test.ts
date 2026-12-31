@@ -449,4 +449,126 @@ describe('SeatMap', () => {
     expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(2)
     expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
   })
+
+  it('renders a legend explaining free, selected, held and sold', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const items = wrapper.findAll('.legend-item')
+    expect(items).toHaveLength(4)
+    expect(items.map((item) => item.find('.legend-label').text())).toEqual(['Free', 'Selected', 'Held', 'Sold'])
+    expect(items.map((item) => item.find('.legend-symbol').text())).toEqual(['\u25CB', '\u2713', '\u25D0', '\u25CF'])
+  })
+
+  it('shows a distinct selected look and restores the free look on the second click', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const first = wrapper.findAll('.seat--free')[0]
+    expect(first?.classes()).toContain('seat--free')
+    expect(first?.classes()).not.toContain('seat--selected')
+    expect(first?.find('.seat-symbol').text()).toBe('\u25CB')
+    expect(first?.find('.seat-status').text()).toBe('Free')
+
+    await first?.trigger('click')
+    await flushPromises()
+
+    expect(first?.classes()).toContain('seat--selected')
+    expect(first?.find('.seat-symbol').text()).toBe('\u2713')
+    expect(first?.find('.seat-status').text()).toBe('Selected')
+
+    await first?.trigger('click')
+    await flushPromises()
+
+    expect(first?.classes()).not.toContain('seat--selected')
+    expect(first?.find('.seat-symbol').text()).toBe('\u25CB')
+    expect(first?.find('.seat-status').text()).toBe('Free')
+  })
+
+  it('exposes row, number and price on hover and focus of a free seat', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const seat = wrapper.get('button.seat--free')
+    const title = normalize(seat.attributes('title') ?? '')
+    expect(title).toContain('Row A')
+    expect(title).toContain('Seat 1')
+    expect(title).toContain('50,00 zł')
+
+    await seat.trigger('mouseenter')
+    let details = normalize(wrapper.get('.seat-details').text())
+    expect(details).toContain('Row A')
+    expect(details).toContain('Seat 1')
+    expect(details).toContain('50,00 zł')
+
+    await seat.trigger('mouseleave')
+    expect(wrapper.find('.seat-details').exists()).toBe(false)
+
+    await seat.trigger('focus')
+    details = normalize(wrapper.get('.seat-details').text())
+    expect(details).toContain('Row A')
+    expect(details).toContain('Seat 1')
+    expect(details).toContain('50,00 zł')
+
+    await seat.trigger('blur')
+    expect(wrapper.find('.seat-details').exists()).toBe(false)
+  })
+
+  it('keeps a sold seat disabled with no hover affordance, tooltip or selection', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const sold = wrapper.get('button.seat--sold')
+    expect(sold.attributes('disabled')).toBeDefined()
+    expect(sold.attributes('title')).toBeUndefined()
+    expect(sold.classes()).not.toContain('seat--selected')
+
+    await sold.trigger('mouseenter')
+    await sold.trigger('focus')
+    expect(wrapper.find('.seat-details').exists()).toBe(false)
+
+    await sold.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+  })
+
+  it('announces selection and removal politely', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const region = wrapper.get('.selection-announcement')
+    expect(region.attributes('role')).toBe('status')
+    expect(region.text()).toBe('')
+
+    const first = wrapper.findAll('.seat--free')[0]
+    await first?.trigger('click')
+    await flushPromises()
+
+    const selected = normalize(region.text())
+    expect(selected).toContain('Selected')
+    expect(selected).toContain('Row A')
+    expect(selected).toContain('Seat 1')
+    expect(selected).toContain('50,00 zł')
+
+    await first?.trigger('click')
+    await flushPromises()
+
+    expect(normalize(region.text())).toContain('Removed')
+    expect(normalize(region.text())).toContain('Seat 1')
+  })
 })

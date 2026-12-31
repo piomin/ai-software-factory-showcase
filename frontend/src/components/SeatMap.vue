@@ -8,6 +8,10 @@
  * than 10 seats; a 409 from the booking shows the server message plus the conflicting seats and
  * reloads the map (3.3/6.4). Once the reservation is placed, {@link BookingSummary} shows the status,
  * expiry, booked seats and total, reading the authoritative copy back from the booking API (4.5/6.5).
+ * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
+ * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
+ * or focusing a free seat exposes row, number and price and a polite live region announces selection
+ * changes (N2/N3).
  */
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -56,6 +60,45 @@ const STATUS_SYMBOL: Record<SeatStatus, string> = {
   SOLD: '\u25CF',
 }
 
+/** Marker of a locally selected free seat; differs from every status symbol, not only in colour. */
+const SELECTED_SYMBOL = '\u2713'
+
+const SELECTED_LABEL = 'Selected'
+
+/** The four states shown in the legend, with the very symbols and labels the seats use. */
+const LEGEND: ReadonlyArray<{ symbol: string; label: string }> = [
+  { symbol: STATUS_SYMBOL.FREE, label: STATUS_LABEL.FREE },
+  { symbol: SELECTED_SYMBOL, label: SELECTED_LABEL },
+  { symbol: STATUS_SYMBOL.HELD, label: STATUS_LABEL.HELD },
+  { symbol: STATUS_SYMBOL.SOLD, label: STATUS_LABEL.SOLD },
+]
+
+/** The free seat currently hovered or focused; one shared ref keeps updates cheap on large maps. */
+const inspectedSeat = ref<Seat | null>(null)
+
+/** Text read out by screen readers whenever the selection changes (polite live region). */
+const announcement = ref('')
+
+function isSelectedFree(seat: Seat): boolean {
+  return seat.status === 'FREE' && isSelected(seat.id)
+}
+
+function seatSymbol(seat: Seat): string {
+  return isSelectedFree(seat) ? SELECTED_SYMBOL : STATUS_SYMBOL[seat.status]
+}
+
+function seatStatusText(seat: Seat): string {
+  return isSelectedFree(seat) ? SELECTED_LABEL : STATUS_LABEL[seat.status]
+}
+
+/** Hover/focus tooltip of a selectable seat; disabled seats get none. */
+function seatTitle(seat: Seat): string | undefined {
+  if (seat.status !== 'FREE') {
+    return undefined
+  }
+  return `Row ${seat.row}, Seat ${seat.number}, ${formatPln(seat.price)}`
+}
+
 /** Sectors with their seats grouped, in order, into rows for rendering. */
 const layout = computed(() =>
   sectors.value.map((sector) => {
@@ -76,7 +119,7 @@ const layout = computed(() =>
 )
 
 function seatLabel(seat: Seat): string {
-  return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${STATUS_LABEL[seat.status]}, ${formatPln(seat.price)}`
+  return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${seatStatusText(seat)}, ${formatPln(seat.price)}`
 }
 
 function unavailableLabel(seat: { sectorName: string; row: string; number: number; status: string }): string {
@@ -84,7 +127,24 @@ function unavailableLabel(seat: { sectorName: string; row: string; number: numbe
 }
 
 function onSeatClick(seat: Seat): void {
+  const wasSelected = isSelected(seat.id)
   toggleSeat(seat)
+  if (seat.status !== 'FREE') {
+    return
+  }
+  announcement.value = `${wasSelected ? 'Removed' : 'Selected'} ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${formatPln(seat.price)}`
+}
+
+/** Surfaces row, number and price of a selectable seat while it is hovered or focused. */
+function inspectSeat(seat: Seat): void {
+  if (seat.status !== 'FREE') {
+    return
+  }
+  inspectedSeat.value = seat
+}
+
+function clearInspectedSeat(): void {
+  inspectedSeat.value = null
 }
 
 async function onReserve(): Promise<void> {
@@ -123,6 +183,17 @@ async function onReserve(): Promise<void> {
         <button class="refresh" type="button" :disabled="loading" @click="load">Refresh</button>
       </div>
 
+      <ul class="legend" aria-label="Seat states">
+        <li v-for="item in LEGEND" :key="item.label" class="legend-item">
+          <span class="legend-symbol" :class="`legend-symbol--${item.label.toLowerCase()}`" aria-hidden="true">{{ item.symbol }}</span>
+          <span class="legend-label">{{ item.label }}</span>
+        </li>
+      </ul>
+
+      <p v-if="inspectedSeat !== null" class="seat-details">
+        {{ inspectedSeat.sectorName }} &middot; Row {{ inspectedSeat.row }} &middot; Seat {{ inspectedSeat.number }} &middot; {{ formatPln(inspectedSeat.price) }}
+      </p>
+
       <div v-if="created === null">
         <div v-for="group in layout" :key="group.sector.id" class="sector">
           <h3 class="sector-header">
@@ -135,18 +206,23 @@ async function onReserve(): Promise<void> {
               v-for="seat in row.seats"
               :key="seat.id"
               class="seat"
-              :class="`seat--${seat.status.toLowerCase()}`"
+              :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
               type="button"
               :disabled="seat.status !== 'FREE'"
               :aria-pressed="isSelected(seat.id)"
               :aria-label="seatLabel(seat)"
+              :title="seatTitle(seat)"
               @click="onSeatClick(seat)"
               @keydown.enter.prevent="onSeatClick(seat)"
               @keydown.space.prevent="onSeatClick(seat)"
+              @mouseenter="inspectSeat(seat)"
+              @mouseleave="clearInspectedSeat"
+              @focus="inspectSeat(seat)"
+              @blur="clearInspectedSeat"
             >
-              <span class="seat-symbol" aria-hidden="true">{{ STATUS_SYMBOL[seat.status] }}</span>
+              <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
               <span class="seat-number">{{ seat.number }}</span>
-              <span class="seat-status">{{ STATUS_LABEL[seat.status] }}</span>
+              <span class="seat-status">{{ seatStatusText(seat) }}</span>
             </button>
           </div>
         </div>
@@ -162,6 +238,7 @@ async function onReserve(): Promise<void> {
             </li>
           </ul>
           <p class="total">Total: {{ formatPln(total) }}</p>
+          <p class="selection-announcement" role="status">{{ announcement }}</p>
 
           <label for="customer-name">Customer name</label>
           <input id="customer-name" v-model="customerName" name="customerName" type="text" />
@@ -248,6 +325,74 @@ async function onReserve(): Promise<void> {
   border-color: #888;
   background: #e6e6e6;
   color: #666;
+}
+
+.seat--free:not(:disabled):hover,
+.seat--free:not(:disabled):focus-visible {
+  border-color: #14532d;
+  background: #d7f0dd;
+  box-shadow: 0 0 0 2px rgba(20, 83, 45, 0.45);
+}
+
+/* Defined after the status classes so the selected seat clearly overrides the free fill. */
+.seat--selected {
+  border-color: #0f3d21;
+  background: #14532d;
+  color: #fff;
+  outline: 2px solid #0f3d21;
+  outline-offset: 1px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.legend-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  padding: 0.1rem 0.25rem;
+  border: 2px solid #444;
+  border-radius: 4px;
+}
+
+.legend-symbol--free {
+  border-color: #1b7f3a;
+}
+
+.legend-symbol--selected {
+  border-color: #0f3d21;
+  background: #14532d;
+  color: #fff;
+}
+
+.legend-symbol--held {
+  border-color: #b58900;
+  background: #fff7e0;
+}
+
+.legend-symbol--sold {
+  border-color: #888;
+  background: #e6e6e6;
+  color: #666;
+}
+
+.seat-details {
+  min-height: 1.25rem;
+  margin: 0 0 1rem;
+  font-weight: 600;
 }
 
 .seat-status {
