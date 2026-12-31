@@ -167,6 +167,52 @@ describe('SeatMap', () => {
     expect(wrapper.findAll('.seat--sold')).toHaveLength(2)
   })
 
+  it('wraps every sector rows in its own horizontal scroll container with sticky row labels', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const sectors = wrapper.findAll('.sector')
+    expect(sectors).toHaveLength(2)
+    for (const sector of sectors) {
+      const scroller = sector.find('.seat-grid-scroll')
+      expect(scroller.exists()).toBe(true)
+      const rows = sector.findAll('.seat-row')
+      expect(rows.length).toBeGreaterThan(0)
+      for (const row of rows) {
+        expect(row.element.closest('.seat-grid-scroll')).not.toBeNull()
+        expect(row.find('.row-label').exists()).toBe(true)
+      }
+    }
+    // No seat row leaks out of a scroll container into the document body flow.
+    for (const row of wrapper.findAll('.seat-row')) {
+      expect(row.element.closest('.seat-grid-scroll')).not.toBeNull()
+    }
+  })
+
+  it('keeps every seat and row after wrapping the grid in the scroll container', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.findAll('.seat')).toHaveLength(21)
+    expect(wrapper.findAll('.seat-row')).toHaveLength(4)
+    expect(wrapper.findAll('.row-label').map((label) => label.text())).toEqual([
+      'Row A',
+      'Row B',
+      'Row C',
+      'Row A',
+    ])
+    for (const seat of wrapper.findAll('.seat')) {
+      expect(seat.element.closest('.seat-row')).not.toBeNull()
+    }
+  })
+
+
   it('marks held and sold seats as disabled so they cannot be selected', async () => {
     await signInAtSeatMap()
     mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
