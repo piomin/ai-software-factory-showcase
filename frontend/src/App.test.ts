@@ -48,7 +48,7 @@ describe('app shell', () => {
   it('switches to the narrow column when the route asks for it', async () => {
     const wrapper = mountShell()
 
-    await router.replace('/login')
+    await router.replace('/events/7')
 
     expect(wrapper.get('main').classes()).toContain('app-content--narrow')
     expect(wrapper.get('main').classes()).not.toContain('app-content--wide')

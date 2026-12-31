@@ -143,4 +143,27 @@ describe('RegisterForm', () => {
 
     expect(wrapper.get('a.login-link').attributes('href')).toBe('/login')
   })
+
+  it('shows the password rules as a hint before the form is ever submitted (9.3)', () => {
+    const wrapper = mountForm()
+
+    expect(wrapper.get('#register-password-hint').text()).toContain('8 characters')
+    expect(wrapper.find('.field-error').exists()).toBe(false)
+  })
+
+  it('offers a password visibility toggle on both password fields (9.3)', async () => {
+    const wrapper = mountForm()
+    const password = wrapper.get('input[name="password"]')
+    const confirmPassword = wrapper.get('input[name="confirmPassword"]')
+    expect(password.attributes('type')).toBe('password')
+    expect(confirmPassword.attributes('type')).toBe('password')
+
+    const toggles = wrapper.findAll('[data-testid="password-toggle"]')
+    expect(toggles).toHaveLength(2)
+    await toggles[0]?.trigger('click')
+    await toggles[1]?.trigger('click')
+
+    expect(password.attributes('type')).toBe('text')
+    expect(confirmPassword.attributes('type')).toBe('text')
+  })
 })

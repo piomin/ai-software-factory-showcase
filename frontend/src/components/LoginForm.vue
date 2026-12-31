@@ -5,12 +5,18 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/auth'
 import { useAuth } from '../composables/useAuth'
 import { redirectQuery, safeRedirect } from '../utils/redirect'
+import Alert from './ui/Alert.vue'
+import BaseButton from './ui/BaseButton.vue'
+import FormField from './ui/FormField.vue'
+import PasswordInput from './ui/PasswordInput.vue'
+import TextInput from './ui/TextInput.vue'
 
 /**
- * Sign-in form (req 6.1). A 4xx is reported with the Problem Details `detail` from the account
- * service - wrong password and a locked account share the same generic text (2.3) - and an
- * unreachable service only ever shows the availability message (N4), so nothing here blocks the
- * rest of the app.
+ * Sign-in form (req 6.1, redesigned by 9.3 of #260). A 4xx is reported with the Problem Details
+ * `detail` from the account service - wrong password and a locked account share the same generic
+ * text (2.3) - and an unreachable service only ever shows the availability message (N4), so nothing
+ * here blocks the rest of the app. The fields use the shared kit and the password carries a
+ * show/hide toggle.
  */
 const UNAVAILABLE_MESSAGE = 'Login is temporarily unavailable, please try again later'
 
@@ -55,37 +61,32 @@ async function onSubmit(): Promise<void> {
 <template>
   <form class="login-form" novalidate @submit.prevent="onSubmit">
     <h2>Log in</h2>
-    <p v-if="errorMessage !== null" class="form-error" role="alert">{{ errorMessage }}</p>
-    <div class="field">
-      <label for="login-email">E-mail address</label>
-      <input id="login-email" v-model="email" name="email" type="email" autocomplete="email" />
-    </div>
-    <div class="field">
-      <label for="login-password">Password</label>
-      <input id="login-password" v-model="password" name="password" type="password" autocomplete="current-password" />
-    </div>
-    <button type="submit" :disabled="pending">Log in</button>
+    <Alert v-if="errorMessage !== null" class="form-error" variant="danger">{{ errorMessage }}</Alert>
+    <FormField label="E-mail address" id="login-email">
+      <TextInput v-model="email" name="email" type="email" autocomplete="email" />
+    </FormField>
+    <FormField label="Password" id="login-password">
+      <PasswordInput v-model="password" name="password" autocomplete="current-password" />
+    </FormField>
+    <BaseButton class="login-submit" type="submit" :pending="pending">Log in</BaseButton>
     <p class="hint">No account yet? <RouterLink class="register-link" :to="registerTo">Register</RouterLink></p>
   </form>
 </template>
 
 <style scoped>
 .login-form {
-  max-width: 24rem;
-}
-
-.field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.75rem;
+  gap: var(--space-s);
+  max-width: 24rem;
+  width: 100%;
 }
 
 .form-error {
-  color: #b00020;
+  margin-bottom: var(--space-2xs);
 }
 
 .hint {
-  margin-top: 1rem;
+  margin: var(--space-xs) 0 0;
 }
 </style>
