@@ -4,10 +4,14 @@
  * grouped by row. Each seat is a real button so it is keyboard reachable; status is conveyed with a
  * distinct symbol and a text marker (and the accessible label) so it never depends on colour alone
  * (3.2). Free seats toggle the selection, held and sold seats are rendered disabled (6.3). The
- * summary lists the selected seats, their total and a reserve action that is disabled for 0 or more
- * than 10 seats; a 409 from the booking shows the server message plus the conflicting seats and
- * reloads the map (3.3/6.4). Once the reservation is placed, {@link BookingSummary} shows the status,
- * expiry, booked seats and total, reading the authoritative copy back from the booking API (4.5/6.5).
+ * summary is a persistent panel beside the map (a fixed bottom bar on phones): it shows the number
+ * of selected seats, the total and the reserve action, lists every selected seat with a remove
+ * control plus a "Clear all", and whenever the button is disabled the reason is rendered next to it
+ * (1.4, 2.1-2.7). Clicking an 11th seat is refused by the composable and the limit message reaches
+ * the polite live region (1.4). A 409 from the booking shows the server message plus the conflicting
+ * seats and reloads the map (3.3/6.4). Once the reservation is placed, {@link BookingSummary} shows
+ * the status, expiry, booked seats and total, reading the authoritative copy back from the booking
+ * API (4.5/6.5).
  * A selected free seat gets a distinct class, symbol and text so it never looks like a free one and
  * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
@@ -44,6 +48,8 @@ const {
   selectedSeats,
   total,
   canReserve,
+  reserveDisabledReason,
+  limitWarning,
   reserving,
   reserveError,
   unavailableSeats,
@@ -51,10 +57,12 @@ const {
   load,
   isSelected,
   toggleSeat,
+  clearSelection,
   reserve,
 } = useSeatMap(eventId)
 
-const customerName = ref('')
+/** Whether the seat list is expanded inside the fixed bottom bar on phones (<=480px). */
+const summaryOpen = ref(false)
 
 /** Authoritative copy of the booking shown in the confirmation; starts from the created one. */
 const confirmation = ref<Booking | null>(null)
@@ -201,7 +209,17 @@ function onSeatClick(seat: Seat): void {
   if (seat.status !== 'FREE') {
     return
   }
+  if (limitWarning.value !== null) {
+    announcement.value = limitWarning.value
+    return
+  }
   announcement.value = `${wasSelected ? 'Removed' : 'Selected'} ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}, ${formatPln(seat.price)}`
+}
+
+/** "Clear all" in the summary panel; announced like every other selection change (2.x). */
+function onClearAll(): void {
+  clearSelection()
+  announcement.value = 'Selection cleared'
 }
 
 /** Surfaces row, number and price of a selectable seat while it is hovered or focused. */
@@ -220,7 +238,7 @@ async function onReserve(): Promise<void> {
   if (notBookableMessage.value !== '') {
     return
   }
-  const placed = await reserve(customerName.value)
+  const placed = await reserve()
   if (placed === null) {
     return
   }
@@ -273,75 +291,98 @@ async function onReserve(): Promise<void> {
         <button class="refresh" type="button" :disabled="loading" @click="load">Refresh</button>
       </div>
 
-      <ul class="legend" aria-label="Seat states">
-        <li v-for="item in LEGEND" :key="item.label" class="legend-item">
-          <span class="legend-symbol" :class="`legend-symbol--${item.label.toLowerCase()}`" aria-hidden="true">{{ item.symbol }}</span>
-          <span class="legend-label">{{ item.label }}</span>
-        </li>
-      </ul>
+      <div v-if="created === null" class="map-layout">
+        <div class="map-column">
+          <ul class="legend" aria-label="Seat states">
+            <li v-for="item in LEGEND" :key="item.label" class="legend-item">
+              <span class="legend-symbol" :class="`legend-symbol--${item.label.toLowerCase()}`" aria-hidden="true">{{ item.symbol }}</span>
+              <span class="legend-label">{{ item.label }}</span>
+            </li>
+          </ul>
 
-      <p v-if="inspectedSeat !== null" class="seat-details">
-        {{ inspectedSeat.sectorName }} &middot; Row {{ inspectedSeat.row }} &middot; Seat {{ inspectedSeat.number }} &middot; {{ formatPln(inspectedSeat.price) }}
-      </p>
+          <p v-if="inspectedSeat !== null" class="seat-details">
+            {{ inspectedSeat.sectorName }} &middot; Row {{ inspectedSeat.row }} &middot; Seat {{ inspectedSeat.number }} &middot; {{ formatPln(inspectedSeat.price) }}
+          </p>
 
-      <div v-if="created === null">
-        <div v-for="group in layout" :key="group.sector.id" class="sector">
-          <h3 class="sector-header">
-            <span class="sector-name">{{ group.sector.name }}</span>
-            <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
-          </h3>
-          <div v-for="row in group.rows" :key="row.row" class="seat-row">
-            <span class="row-label">Row {{ row.row }}</span>
-            <button
-              v-for="seat in row.seats"
-              :key="seat.id"
-              class="seat"
-              :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
-              type="button"
-              :disabled="seatDisabled(seat)"
-              :aria-pressed="isSelected(seat.id)"
-              :aria-label="seatLabel(seat)"
-              :title="seatTitle(seat)"
-              @click="onSeatClick(seat)"
-              @keydown.enter.prevent="onSeatClick(seat)"
-              @keydown.space.prevent="onSeatClick(seat)"
-              @mouseenter="inspectSeat(seat)"
-              @mouseleave="clearInspectedSeat"
-              @focus="inspectSeat(seat)"
-              @blur="clearInspectedSeat"
-            >
-              <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
-              <span class="seat-number">{{ seat.number }}</span>
-              <span class="seat-status">{{ seatStatusText(seat) }}</span>
-            </button>
+          <div v-for="group in layout" :key="group.sector.id" class="sector">
+            <h3 class="sector-header">
+              <span class="sector-name">{{ group.sector.name }}</span>
+              <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
+            </h3>
+            <div v-for="row in group.rows" :key="row.row" class="seat-row">
+              <span class="row-label">Row {{ row.row }}</span>
+              <button
+                v-for="seat in row.seats"
+                :key="seat.id"
+                class="seat"
+                :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
+                type="button"
+                :disabled="seatDisabled(seat)"
+                :aria-pressed="isSelected(seat.id)"
+                :aria-label="seatLabel(seat)"
+                :title="seatTitle(seat)"
+                @click="onSeatClick(seat)"
+                @keydown.enter.prevent="onSeatClick(seat)"
+                @keydown.space.prevent="onSeatClick(seat)"
+                @mouseenter="inspectSeat(seat)"
+                @mouseleave="clearInspectedSeat"
+                @focus="inspectSeat(seat)"
+                @blur="clearInspectedSeat"
+              >
+                <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
+                <span class="seat-number">{{ seat.number }}</span>
+                <span class="seat-status">{{ seatStatusText(seat) }}</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <aside class="summary">
-          <h3>Selection</h3>
-          <ul class="selected-seats">
+        <aside class="summary" :class="{ 'summary--open': summaryOpen }">
+          <button
+            class="summary-toggle"
+            type="button"
+            :aria-expanded="summaryOpen"
+            @click="summaryOpen = !summaryOpen"
+          >
+            {{ summaryOpen ? 'Hide selected seats' : 'Show selected seats' }}
+          </button>
+          <h3 class="summary-heading">Selection</h3>
+          <p class="selection-count">{{ selectedSeats.length }} seat(s) selected</p>
+          <p v-if="selectedSeats.length === 0" class="summary-empty">Select seats on the map</p>
+          <ul v-else class="selected-seats">
             <li v-for="seat in selectedSeats" :key="seat.id" class="selected-seat">
               <span class="selected-sector">{{ seat.sectorName }}</span>
               <span class="selected-row">Row {{ seat.row }}</span>
               <span class="selected-number">Seat {{ seat.number }}</span>
               <span class="selected-price">{{ formatPln(seat.price) }}</span>
+              <button
+                class="remove-seat"
+                type="button"
+                :aria-label="`Remove ${seat.sectorName}, Row ${seat.row}, Seat ${seat.number}`"
+                @click="onSeatClick(seat)"
+              >
+                &times;
+              </button>
             </li>
           </ul>
+          <button v-if="selectedSeats.length > 0" class="clear-all" type="button" @click="onClearAll">
+            Clear all
+          </button>
           <p class="total">Total: {{ formatPln(total) }}</p>
           <p class="selection-announcement" role="status">{{ announcement }}</p>
 
           <template v-if="notBookableMessage === ''">
-            <label for="customer-name">Customer name</label>
-            <input id="customer-name" v-model="customerName" name="customerName" type="text" />
-
-            <button
-              class="reserve"
-              type="button"
-              :disabled="!canReserve || reserving"
-              @click="onReserve"
-            >
-              Reserve seats
-            </button>
+            <div class="reserve-row">
+              <button
+                class="reserve"
+                type="button"
+                :disabled="!canReserve || reserving"
+                @click="onReserve"
+              >
+                Reserve seats
+              </button>
+              <p v-if="!canReserve || reserving" class="reserve-reason">{{ reserveDisabledReason }}</p>
+            </div>
           </template>
         </aside>
       </div>
@@ -516,26 +557,90 @@ async function onReserve(): Promise<void> {
   text-transform: uppercase;
 }
 
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16rem;
+  gap: 1.5rem;
+  align-items: start;
+}
+
 .summary {
-  margin-top: 1.5rem;
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
   padding: 1rem;
   border: 1px solid #ddd;
   border-radius: 4px;
+  background: #fff;
+}
+
+.summary-toggle {
+  display: none;
+}
+
+.summary-heading {
+  margin: 0 0 0.5rem;
+}
+
+.selection-count {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+.summary-empty {
+  margin: 0 0 0.5rem;
+  color: #666;
+  font-style: italic;
 }
 
 .selected-seats {
   list-style: none;
   padding: 0;
   margin: 0 0 0.5rem;
+  max-height: 10rem;
+  overflow-y: auto;
 }
 
 .selected-seat {
   display: flex;
-  gap: 0.75rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.remove-seat {
+  margin-left: auto;
+  border: 1px solid #b00020;
+  border-radius: 4px;
+  background: #fff;
+  color: #b00020;
+  cursor: pointer;
+  padding: 0 0.4rem;
+}
+
+.clear-all {
+  margin: 0 0 0.5rem;
+  border: 1px solid #444;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
 }
 
 .total {
   font-weight: 600;
+}
+
+.reserve-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.reserve-reason {
+  margin: 0;
+  color: #666;
+  font-size: 0.85rem;
 }
 
 .unavailable-seats {
@@ -554,5 +659,55 @@ async function onReserve(): Promise<void> {
 
 .confirmation dd {
   margin: 0;
+}
+
+@media (max-width: 480px) {
+  .seat-map {
+    padding-bottom: 8rem;
+  }
+
+  .map-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .summary {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    max-height: none;
+    border-radius: 8px 8px 0 0;
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
+    z-index: 10;
+  }
+
+  .summary-toggle {
+    display: block;
+    width: 100%;
+    margin-bottom: 0.5rem;
+  }
+
+  .summary-heading {
+    display: none;
+  }
+
+  .summary-empty,
+  .selected-seats,
+  .clear-all {
+    display: none;
+  }
+
+  .summary--open .summary-empty {
+    display: block;
+  }
+
+  .summary--open .selected-seats {
+    display: block;
+  }
+
+  .summary--open .clear-all {
+    display: inline-block;
+  }
 }
 </style>

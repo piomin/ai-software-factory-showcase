@@ -226,7 +226,7 @@ describe('SeatMap', () => {
     expect(normalize(wrapper.get('.total').text())).toContain('179,99 zł')
   })
 
-  it('disables the reserve button at 0 and at more than 10 selected seats', async () => {
+  it('disables the reserve button with a visible reason while no seat is selected', async () => {
     await signInAtSeatMap()
     mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
 
@@ -235,6 +235,21 @@ describe('SeatMap', () => {
 
     const reserveButton = () => wrapper.get('button.reserve')
     expect(reserveButton().attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.reserve-reason').text()).toBe('Select at least one seat')
+
+    await wrapper.findAll('.seat--free')[0]?.trigger('click')
+    await flushPromises()
+
+    expect(reserveButton().attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.reserve-reason').exists()).toBe(false)
+  })
+
+  it('refuses an eleventh seat and shows the limit message in the visible summary', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
 
     const free = wrapper.findAll('.seat--free')
     for (let i = 0; i < 10; i += 1) {
@@ -243,13 +258,82 @@ describe('SeatMap', () => {
     await flushPromises()
 
     expect(wrapper.findAll('.selected-seat')).toHaveLength(10)
-    expect(reserveButton().attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('button.reserve').attributes('disabled')).toBeUndefined()
 
     await wrapper.findAll('.seat--free')[10]?.trigger('click')
     await flushPromises()
 
-    expect(wrapper.findAll('.selected-seat')).toHaveLength(11)
-    expect(reserveButton().attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(10)
+    expect(wrapper.get('.selection-announcement').text()).toBe('You can select up to 10 seats')
+    expect(wrapper.get('.summary').text()).toContain('You can select up to 10 seats')
+    expect(wrapper.get('button.reserve').attributes('disabled')).toBeUndefined()
+  })
+
+  it('updates count, total and list with a single click and lists every selected seat', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    await wrapper.findAll('.seat--free')[0]?.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.selection-count').text()).toContain('1')
+    expect(normalize(wrapper.get('.total').text())).toContain('50,00 zł')
+    const selected = wrapper.findAll('.selected-seat')
+    expect(selected).toHaveLength(1)
+    const text = normalize(selected[0]?.text() ?? '')
+    expect(text).toContain('Standard')
+    expect(text).toContain('Row A')
+    expect(text).toContain('Seat 1')
+    expect(text).toContain('50,00 zł')
+    expect(selected[0]?.find('button.remove-seat').exists()).toBe(true)
+  })
+
+  it('removes a single seat through its remove control and clears everything with Clear all', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    const free = wrapper.findAll('.seat--free')
+    await free[0]?.trigger('click')
+    await free[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(2)
+
+    await wrapper.findAll('.remove-seat')[0]?.trigger('click')
+    await flushPromises()
+
+    const remaining = wrapper.findAll('.selected-seat')
+    expect(remaining).toHaveLength(1)
+    expect(normalize(remaining[0]?.text() ?? '')).toContain('Seat 2')
+
+    await wrapper.get('button.clear-all').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.selected-seat')).toHaveLength(0)
+    expect(wrapper.get('.selection-count').text()).toContain('0')
+    expect(normalize(wrapper.get('.total').text())).toContain('0,00 zł')
+  })
+
+  it('shows the empty state in the summary and collects no customer name', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.summary-empty').text()).toBe('Select seats on the map')
+    expect(wrapper.find('#customer-name').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Customer name')
+
+    await wrapper.findAll('.seat--free')[0]?.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.summary-empty').exists()).toBe(false)
   })
 
   it('reloads the seat map when the refresh button is clicked', async () => {
@@ -395,7 +479,6 @@ describe('SeatMap', () => {
     const wrapper = mountSeatMap()
     await flushPromises()
 
-    await wrapper.get('#customer-name').setValue('Ada Lovelace')
     const free = wrapper.findAll('.seat--free')
     await free[0]?.trigger('click')
     await free[1]?.trigger('click')
@@ -429,7 +512,6 @@ describe('SeatMap', () => {
     const wrapper = mountSeatMap()
     await flushPromises()
 
-    await wrapper.get('#customer-name').setValue('Ada Lovelace')
     const free = wrapper.findAll('.seat--free')
     await free[0]?.trigger('click')
     await free[1]?.trigger('click')
@@ -458,7 +540,6 @@ describe('SeatMap', () => {
     const wrapper = mountSeatMap()
     await flushPromises()
 
-    await wrapper.get('#customer-name').setValue('Ada Lovelace')
     const free = wrapper.findAll('.seat--free')
     await free[0]?.trigger('click')
     await free[1]?.trigger('click')
