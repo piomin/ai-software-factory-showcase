@@ -15,18 +15,17 @@
  * from the booking shows the server message plus the conflicting seats inside a danger {@link Alert}
  * next to the refreshed map and reloads it (3.3/6.4).
  *
- * The selection itself is {@link BookingSummary} in selection mode - the same component that shows the
- * placed reservation below - so seats, per-seat prices and the total are rendered once, in one place:
- * a sticky side panel on desktop, a bottom bar on phones whose seat list folds away until the customer
- * opens it (6.3). Whenever the reserve button is disabled the reason is rendered next to it (1.4,
+ * The selection is rendered by {@link BookingSummary} in selection mode - so seats, per-seat prices and
+ * the total appear once, in one place: a sticky side panel on desktop, a bottom bar on phones whose seat
+ * list folds away until the customer opens it (6.3). Whenever the reserve button is disabled the reason is rendered next to it (1.4,
  * 2.1-2.7), clicking an 11th seat is refused by the composable and the limit message reaches the polite
  * live region (1.4). A reload that pruned selected seats names them through {@link prunedSeats}, a 409
  * through {@link unavailableSeats}; both also reach the live region with the new total (N3).
  * Refreshing never replaces the rendered grid: the placeholder shows only for the first load, while
  * later loads keep the current seats, the scroll position, the focus and the selection on screen, and a
  * failing refresh keeps the last known map with a "Try again" beside the still-visible message
- * (4.1/4.4). Once the reservation is placed the summary switches to booking mode, reading the
- * authoritative copy back from the booking API (4.5/6.5).
+ * (4.1/4.4). Once the reservation is placed the customer is sent straight to the payment screen with a
+ * replace, so Back from payment returns to the page before the map (6.3).
  *
  * Hovering or focusing a free seat exposes row, number and price (N2), and a polite live region
  * announces every selection change (N3). The grid collapses into a single tab stop with a roving
@@ -54,10 +53,9 @@
  * only degrades the header: the map stays usable and the header offers a retry.
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { resolveSeatFocus, useSeatMap, type SeatNavigationKey } from '../composables/useSeatMap'
-import { fetchBooking, type Booking } from '../api/bookings'
 import { ApiError, fetchEvent, type Event } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
 import { formatEventDate } from '../utils/format'
@@ -75,6 +73,7 @@ type DomEvent = globalThis.Event
 const EVENT_UNAVAILABLE = 'Event details are temporarily unavailable, please try again later'
 
 const route = useRoute()
+const router = useRouter()
 const eventId = Number(route.params.eventId)
 
 const {
@@ -94,7 +93,6 @@ const {
   reserveError,
   unavailableSeats,
   prunedSeats,
-  created,
   load,
   toggleSeat,
   clearSelection,
@@ -103,9 +101,6 @@ const {
 
 /** Whether the seat list is expanded inside the fixed bottom bar on phones (<=480px). */
 const summaryOpen = ref(false)
-
-/** Authoritative copy of the booking shown in the confirmation; starts from the created one. */
-const confirmation = ref<Booking | null>(null)
 
 const event = ref<Event | null>(null)
 const eventLoading = ref(true)
@@ -503,9 +498,11 @@ function clearInspectedSeat(): void {
 }
 
 /**
- * Places the reservation and shows the confirmation. A click while a reservation is already in flight
- * is ignored, so the busy button can never fire a second request (4.6/8.3); the button label shown in
- * the template comes from the composable and carries the busy wording meanwhile.
+ * Places the reservation and, on success, sends the customer straight to the payment screen with
+ * `router.replace` so Back from payment returns to the page before the map and the request is never
+ * re-submitted (6.1/6.3). A click while a reservation is already in flight is ignored, so the busy
+ * button can never fire a second request (4.6/8.3); the button label comes from the composable and
+ * carries the busy wording meanwhile.
  */
 async function onReserve(): Promise<void> {
   if (notBookableMessage.value !== '' || reserving.value) {
@@ -515,12 +512,7 @@ async function onReserve(): Promise<void> {
   if (placed === null) {
     return
   }
-  confirmation.value = placed
-  try {
-    confirmation.value = await fetchBooking(placed.id)
-  } catch {
-    // The confirmation keeps the booking returned by the reservation call.
-  }
+  await router.replace({ name: 'booking-details', params: { id: placed.id } })
 }
 </script>
 
@@ -570,7 +562,7 @@ async function onReserve(): Promise<void> {
         <p v-if="refreshing" class="refreshing" role="status">Updating seat map...</p>
       </div>
 
-      <div v-if="created === null" class="map-layout">
+      <div class="map-layout">
         <div class="map-column">
           <ul class="legend" aria-label="Seat states">
             <li v-for="item in LEGEND" :key="item.label" class="legend-item">
@@ -710,12 +702,6 @@ async function onReserve(): Promise<void> {
           </BookingSummary>
         </aside>
       </div>
-
-      <section v-else-if="confirmation !== null" class="confirmation">
-        <h3>Reservation placed</h3>
-        <BookingSummary :booking="confirmation" />
-        <RouterLink class="reservation-link" :to="`/my-reservations/${confirmation.id}`">View reservation</RouterLink>
-      </section>
     </template>
   </section>
 </template>
@@ -1028,12 +1014,6 @@ async function onReserve(): Promise<void> {
 
 .error {
   color: var(--color-danger);
-}
-
-.confirmation {
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-m);
-  padding: var(--space-m);
 }
 
 /* Phone: the plan keeps its own horizontal scroll and the summary becomes a bottom bar (2.6, 6.3). */

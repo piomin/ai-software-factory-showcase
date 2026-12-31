@@ -6,6 +6,9 @@ import routerSource from './router.ts?raw'
 import { resetAuth, useAuth } from './composables/useAuth'
 import { getProfile } from './api/auth'
 
+// Resolved by Vite at transform time: empty means the deleted placeholder screen is gone from disk.
+const bookingViewModules = import.meta.glob('./views/BookingView.vue')
+
 const TOKEN_KEY = 'auth.token'
 
 function mockUnauthorized(): void {
@@ -100,9 +103,20 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.query.tab).toBe('tickets')
   })
 
+  it('resolves the bare legacy /bookings/:id to the reservation screen (req 7.1)', async () => {
+    signIn()
+
+    await router.push('/bookings/42')
+
+    expect(router.currentRoute.value.name).toBe('booking-details')
+    expect(router.currentRoute.value.path).toBe('/my-reservations/42')
+    expect(router.currentRoute.value.params.id).toBe('42')
+  })
+
   it('no longer mounts the /bookings placeholder screen', () => {
     expect(router.getRoutes().some((route) => route.name === 'booking')).toBe(false)
     expect(routerSource).not.toContain('BookingView')
+    expect(Object.keys(bookingViewModules)).toHaveLength(0)
   })
 
   it('lets a visitor read the public event page without logging in (5.1)', async () => {

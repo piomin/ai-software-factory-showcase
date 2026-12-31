@@ -184,6 +184,17 @@ function mountSeatMap() {
   return mount(SeatMap, { global: { plugins: [router] } })
 }
 
+/**
+ * Blocks the real navigation to the code-split payment screen (N5) so its lazy chunk is never fetched
+ * mid-test; the returned spy still records the `router.replace` call the component makes on success.
+ */
+function stubRouterReplace() {
+  return vi.spyOn(router, 'replace').mockResolvedValue(undefined)
+}
+
+/** The `{ name, params }` every successful seat reservation must send the customer to (6.1). */
+const PAYMENT_TARGET = { name: 'booking-details', params: { id: 42 } } as const
+
 /** Mounts into the document body so real focus moves (and document.activeElement) work in jsdom. */
 function mountSeatMapAttached() {
   return mount(SeatMap, { global: { plugins: [router] }, attachTo: document.body })
@@ -552,15 +563,17 @@ describe('SeatMap', () => {
     mockEndpoints({
       [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
       [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
-      [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
     })
+    const replace = stubRouterReplace()
     vi.mocked(globalThis.fetch).mockClear()
     await wrapper.get('button.reserve').trigger('click')
     await flushPromises()
     await flushPromises()
 
     expect(callsTo('POST', BOOKINGS_PATH)).toBe(1)
-    expect(wrapper.find('.confirmation').exists()).toBe(true)
+    expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+    expect(callsTo('GET', BOOKING_PATH)).toBe(0)
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
   it('negative: restores the plain label, the enabled button and seat editing when the pending booking fails', async () => {
@@ -576,6 +589,7 @@ describe('SeatMap', () => {
     await free[0]?.trigger('click')
     await flushPromises()
 
+    const replace = stubRouterReplace()
     await wrapper.get('button.reserve').trigger('click')
     await nextTick()
     expect(wrapper.get('button.reserve').text()).toBe('Reserving...')
@@ -591,6 +605,7 @@ describe('SeatMap', () => {
     expect(reserveButton().attributes('disabled')).toBeUndefined()
     expect(reserveButton().attributes('aria-busy')).toBeUndefined()
     expect(wrapper.get('.reserve-error').text()).toBe('Booking is temporarily unavailable, please try again later')
+    expect(replace).not.toHaveBeenCalled()
     expect(wrapper.findAll('.selected-seat')).toHaveLength(1)
 
     await free[1]?.trigger('click')
@@ -824,12 +839,11 @@ describe('SeatMap', () => {
     expect(seat.attributes('aria-pressed')).toBe('false')
   })
 
-  it('places the reservation and shows the booked seats of the fetched booking', async () => {
+  it('goes straight to the payment screen when the seat booking succeeds (6.1)', async () => {
     await signInAtSeatMap()
     mockEndpoints({
       [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
       [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
-      [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
     })
 
     const wrapper = mountSeatMap()
@@ -840,73 +854,16 @@ describe('SeatMap', () => {
     await free[1]?.trigger('click')
     await flushPromises()
 
+    const replace = stubRouterReplace()
     await wrapper.get('button.reserve').trigger('click')
     await flushPromises()
     await flushPromises()
 
-    expect(callsTo('GET', BOOKING_PATH)).toBe(1)
-    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
-    const seats = wrapper.findAll('.confirmation .booking-seat').map((li) => normalize(li.text()))
-    expect(seats).toHaveLength(2)
-    expect(seats[0]).toContain('Standard')
-    expect(seats[0]).toContain('Row A')
-    expect(seats[0]).toContain('Seat 1')
-    expect(seats[1]).toContain('VIP')
-    expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toContain('100,00 zł')
-    expect(wrapper.get('.confirmation .booking-expires').text()).toBe('2025-07-20T10:15:00')
-    expect(wrapper.get('.confirmation .reservation-link').attributes('href')).toBe('/my-reservations/42')
-  })
-
-  it('shows the ticket count for a legacy seat-less booking instead of an empty seat list', async () => {
-    await signInAtSeatMap()
-    mockEndpoints({
-      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
-      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: confirmed },
-      [`GET ${BOOKING_PATH}`]: { status: 200, body: confirmed },
-    })
-
-    const wrapper = mountSeatMap()
-    await flushPromises()
-
-    const free = wrapper.findAll('.seat--free')
-    await free[0]?.trigger('click')
-    await free[1]?.trigger('click')
-    await flushPromises()
-
-    await wrapper.get('button.reserve').trigger('click')
-    await flushPromises()
-    await flushPromises()
-
-    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(0)
-    expect(wrapper.find('.confirmation .booking-seats').exists()).toBe(false)
-    expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('2 tickets')
-  })
-
-  it('keeps the confirmation from the created booking when the extra fetch fails', async () => {
-    await signInAtSeatMap()
-    mockEndpoints({
-      [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
-      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
-      [`GET ${BOOKING_PATH}`]: {
-        status: 503,
-        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
-      },
-    })
-
-    const wrapper = mountSeatMap()
-    await flushPromises()
-
-    const free = wrapper.findAll('.seat--free')
-    await free[0]?.trigger('click')
-    await free[1]?.trigger('click')
-    await flushPromises()
-
-    await wrapper.get('button.reserve').trigger('click')
-    await flushPromises()
-    await flushPromises()
-
-    expect(wrapper.findAll('.confirmation .booking-seat')).toHaveLength(2)
-    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+    expect(callsTo('GET', BOOKING_PATH)).toBe(0)
+    expect(wrapper.text()).not.toContain('Reservation placed')
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
+    expect(wrapper.find('.reservation-link').exists()).toBe(false)
   })
 
   it('shows the busy text and marks the button busy while the booking request is in flight', async () => {
@@ -931,12 +888,10 @@ describe('SeatMap', () => {
       if (method === 'POST' && path === BOOKINGS_PATH) {
         return pending
       }
-      if (method === 'GET' && path === BOOKING_PATH) {
-        return asResponse(200, seatBooking)
-      }
       return asResponse(200, seatMap())
     })
 
+    const replace = stubRouterReplace()
     await wrapper.get('button.reserve').trigger('click')
     await nextTick()
 
@@ -949,7 +904,8 @@ describe('SeatMap', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.find('.confirmation').exists()).toBe(true)
+    expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
   it('sends exactly one booking request even when the reserve button is clicked twice', async () => {
@@ -972,13 +928,11 @@ describe('SeatMap', () => {
       if (method === 'POST' && path === BOOKINGS_PATH) {
         return pending
       }
-      if (method === 'GET' && path === BOOKING_PATH) {
-        return asResponse(200, seatBooking)
-      }
       return asResponse(200, seatMap())
     })
     vi.mocked(globalThis.fetch).mockClear()
 
+    const replace = stubRouterReplace()
     await wrapper.get('button.reserve').trigger('click')
     await wrapper.get('button.reserve').trigger('click')
 
@@ -988,7 +942,9 @@ describe('SeatMap', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.find('.confirmation').exists()).toBe(true)
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
   it('ignores seat clicks and Clear all while the reservation is in flight', async () => {
@@ -1014,12 +970,10 @@ describe('SeatMap', () => {
       if (method === 'POST' && path === BOOKINGS_PATH) {
         return pending
       }
-      if (method === 'GET' && path === BOOKING_PATH) {
-        return asResponse(200, seatBooking)
-      }
       return asResponse(200, seatMap())
     })
 
+    const replace = stubRouterReplace()
     await wrapper.get('button.reserve').trigger('click')
     await nextTick()
     expect(wrapper.get('button.reserve').text()).toBe('Reserving...')
@@ -1035,7 +989,8 @@ describe('SeatMap', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.find('.confirmation').exists()).toBe(true)
+    expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
   it('renders a legend explaining free, selected, held and sold', async () => {
@@ -1607,7 +1562,6 @@ describe('SeatMap', () => {
       mockEndpoints({
         [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() },
         [`POST ${BOOKINGS_PATH}`]: { status: 201, body: seatBooking },
-        [`GET ${BOOKING_PATH}`]: { status: 200, body: seatBooking },
       })
 
       const wrapper = mountSeatMap()
@@ -1616,13 +1570,16 @@ describe('SeatMap', () => {
       expect(wrapper.find('#customer-name').exists()).toBe(false)
       await wrapper.findAll('.seat--free')[0]?.trigger('click')
       await flushPromises()
+      const replace = stubRouterReplace()
       await wrapper.get('button.reserve').trigger('click')
+      await flushPromises()
       await flushPromises()
 
       const body = bookingRequestBody()
       expect(body).toEqual({ eventId: 7, seats: [101] })
       expect(body).not.toHaveProperty('customerName')
-      expect(wrapper.find('.confirmation').exists()).toBe(true)
+      expect(replace).toHaveBeenCalledWith(PAYMENT_TARGET)
+      expect(wrapper.find('.confirmation').exists()).toBe(false)
     })
 
     it('gives every seat a 24px target, a shape of its own and no listener of its own', async () => {

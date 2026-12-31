@@ -102,6 +102,14 @@ function mountBookEvent() {
   return mount(BookEvent, { global: { plugins: [router] } })
 }
 
+/**
+ * Blocks the real navigation to the code-split payment screen (N5) so its lazy chunk is never fetched
+ * mid-test; the returned spy still records the `router.replace` call the component makes on success.
+ */
+function stubRouterReplace() {
+  return vi.spyOn(router, 'replace').mockResolvedValue(undefined)
+}
+
 const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
 
 describe('BookEvent', () => {
@@ -142,7 +150,7 @@ describe('BookEvent', () => {
     expect(wrapper.find('.booking-form').exists()).toBe(false)
   })
 
-  it('places the reservation and shows the returned status and ticket count', async () => {
+  it('goes straight to the payment screen when the ticket booking succeeds (6.1)', async () => {
     await signInAtBookEvent()
     mockEndpoints({
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -152,14 +160,15 @@ describe('BookEvent', () => {
     const wrapper = mountBookEvent()
     await flushPromises()
 
+    const replace = stubRouterReplace()
     await wrapper.get('#tickets').setValue('3')
     await wrapper.get('form.booking-form').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('.confirmation .booking-status').text()).toBe('PENDING_PAYMENT')
-    expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('3')
-    expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toBe('389,97 zł')
-    expect(wrapper.find('.booking-form').exists()).toBe(false)
+    expect(replace).toHaveBeenCalledWith({ name: 'booking-details', params: { id: 42 } })
+    expect(wrapper.text()).not.toContain('Reservation placed')
+    expect(wrapper.find('.confirmation').exists()).toBe(false)
+    expect(wrapper.find('.reservation-link').exists()).toBe(false)
   })
 
   it('posts only the event and the ticket count, with the Bearer token of the customer', async () => {
@@ -172,6 +181,7 @@ describe('BookEvent', () => {
     const wrapper = mountBookEvent()
     await flushPromises()
 
+    const replace = stubRouterReplace()
     await wrapper.get('#tickets').setValue('2')
     await wrapper.get('form.booking-form').trigger('submit')
     await flushPromises()
@@ -179,6 +189,7 @@ describe('BookEvent', () => {
     expect(bodyOf('POST', BOOKINGS_PATH)).toEqual({ eventId: 7, tickets: 2 })
     expect(bodyOf('POST', BOOKINGS_PATH)).not.toHaveProperty('customerName')
     expect(headerOf('POST', BOOKINGS_PATH, 'Authorization')).toBe('Bearer jwt-signed-in')
+    expect(replace).toHaveBeenCalledWith({ name: 'booking-details', params: { id: 42 } })
   })
 
   it('refuses an out-of-range ticket count without calling the booking endpoint', async () => {
@@ -187,6 +198,7 @@ describe('BookEvent', () => {
 
     const wrapper = mountBookEvent()
     await flushPromises()
+    const replace = stubRouterReplace()
     vi.mocked(globalThis.fetch).mockClear()
 
     await wrapper.get('#tickets').setValue('11')
@@ -195,6 +207,7 @@ describe('BookEvent', () => {
 
     expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
     expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
@@ -204,6 +217,7 @@ describe('BookEvent', () => {
 
     const wrapper = mountBookEvent()
     await flushPromises()
+    const replace = stubRouterReplace()
     vi.mocked(globalThis.fetch).mockClear()
 
     await wrapper.get('#tickets').setValue('')
@@ -212,6 +226,7 @@ describe('BookEvent', () => {
 
     expect(wrapper.get('.tickets-error').text()).toBe('Choose between 1 and 10 tickets')
     expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('shows the server detail when the seats are already taken', async () => {
@@ -227,11 +242,13 @@ describe('BookEvent', () => {
     const wrapper = mountBookEvent()
     await flushPromises()
 
+    const replace = stubRouterReplace()
     await wrapper.get('#tickets').setValue('5')
     await wrapper.get('form.booking-form').trigger('submit')
     await flushPromises()
 
     expect(wrapper.get('.submit-error').text()).toBe('Only 2 tickets left for this event')
+    expect(replace).not.toHaveBeenCalled()
     expect(wrapper.find('.confirmation').exists()).toBe(false)
   })
 
@@ -331,7 +348,7 @@ describe('BookEvent', () => {
       expect(normalize(wrapper.get('.form-total').text())).toContain('299,90 z\u0142')
     })
 
-    it('still books the stepped count and drops the stepper once the reservation is placed', async () => {
+    it('books the stepped count and heads straight to the payment screen', async () => {
       await signInAtBookEvent()
       mockEndpoints({
         [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -343,13 +360,13 @@ describe('BookEvent', () => {
 
       await wrapper.get('button.step-increase').trigger('click')
       await wrapper.get('button.step-increase').trigger('click')
+      const replace = stubRouterReplace()
       await wrapper.get('form.booking-form').trigger('submit')
       await flushPromises()
 
       expect(bodyOf('POST', BOOKINGS_PATH)).toEqual({ eventId: 7, tickets: 3 })
-      expect(wrapper.find('.stepper').exists()).toBe(false)
-      expect(wrapper.find('.form-total').exists()).toBe(false)
-      expect(wrapper.get('.confirmation .booking-tickets').text()).toBe('3')
+      expect(replace).toHaveBeenCalledWith({ name: 'booking-details', params: { id: 42 } })
+      expect(wrapper.text()).not.toContain('Reservation placed')
     })
   })
 })
