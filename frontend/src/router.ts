@@ -73,6 +73,14 @@ const routes: RouteRecordRaw[] = [
     component: () => import('./views/BookEvent.vue'),
     meta: { requiresAuth: true, title: 'Book tickets', layout: 'narrow' },
   },
+  // Public event page (req 5 of #260): the parent of the seat map, open to visitors; its booking
+  // CTAs point at the auth-guarded routes below, so login is only demanded at booking start (5.3).
+  {
+    path: '/events/:eventId',
+    name: 'event-detail',
+    component: () => import('./views/EventDetailView.vue'),
+    meta: { title: 'Event', layout: 'narrow' },
+  },
   {
     path: '/events/:eventId/seats',
     name: 'seat-map',
