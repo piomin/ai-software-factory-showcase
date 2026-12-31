@@ -21,9 +21,25 @@ describe('print.css', () => {
   it('hides the header, the nav and the screen controls', () => {
     const hideRule = printCss.match(/\.app-header[^{]*\{[^}]*\}/u)?.[0] ?? ''
     expect(hideRule).toContain('.app-header')
+    expect(hideRule).toContain('.primary-nav')
     expect(hideRule).toContain('.account')
     expect(hideRule).toContain('.print-button')
     expect(hideRule).toMatch(/display:\s*none/u)
+  })
+
+  it('prints in black on a white background (req 8.4 of #260)', () => {
+    const bodyRule = printCss.match(/body\s*\{[^}]*\}/u)?.[0] ?? ''
+    expect(bodyRule).toMatch(/background-color:\s*#ffffff/u)
+    expect(bodyRule).toMatch(/color:\s*#000000/u)
+
+    const paperRule = printCss.match(/:root\s*\{[^}]*\}/u)?.[0] ?? ''
+    expect(paperRule).toContain('--color-paper: #ffffff')
+    expect(paperRule).toContain('--color-background: #000000')
+  })
+
+  it('keeps each ticket whole instead of splitting it across pages', () => {
+    const cardRule = printCss.match(/\.ticket-card\s*\{[^}]*\}/u)?.[0] ?? ''
+    expect(cardRule).toMatch(/break-inside:\s*avoid/u)
   })
 
   it('is loaded by the My Tickets screen', () => {

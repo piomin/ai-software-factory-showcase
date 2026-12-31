@@ -1,15 +1,19 @@
 <script setup lang="ts">
 /**
- * My tickets screen (req 4.1-4.3 of #214): every ticket of one own confirmed reservation as a
- * card with event name, venue, city, date/time, seat (when the booking was seat-based) and a
- * textual status badge. Only VALID tickets carry a QR code, rendered in the browser from the
- * ticket code alone (Assumption 5); USED and VOID tickets are labelled in text - never by colour
- * only - and render no QR, so a dead credential can never be mistaken for a live one (4.2).
+ * My tickets screen (req 4.1-4.3 of #214, paper-ticket redesign 8.1-8.4 of #260): every ticket of
+ * one own confirmed reservation as a `TicketStub` with an `EventPoster` thumbnail, event name,
+ * formatted day and wall-clock time (Assumption 4 keeps the ticket's time handling), venue, city
+ * and status in the body, and the seat plus the QR on the tear-off stub. Only VALID tickets carry
+ * a QR, rendered in the browser from the ticket code alone (Assumption 5) at a size the door
+ * scanner can read at a 360 px viewport (8.2); USED and VOID tickets get a diagonal "Used"/"Void"
+ * stamp over the paper, their status as text, and no QR - a dead credential can never be scanned
+ * by accident, and never by colour alone either (8.3).
  *
  * A 404 (unknown id or a reservation of someone else) and a 401 are rendered as a friendly
  * not-found state and never reveal that the id exists (3.4); 409 "Booking Not Confirmed" and
  * other 4xx show the server detail; 5xx and network failures show the client's unavailable
- * message. `@media print` rules in `assets/print.css` put one ticket per page and hide the nav.
+ * message. `@media print` rules in `assets/print.css` put one ticket per page without navigation
+ * in black on white (8.4).
  */
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -22,12 +26,17 @@ import {
   type TicketEvent,
 } from '../api/tickets'
 import TicketQr from '../components/TicketQr.vue'
-import { formatTicketStatus } from '../utils/format'
+import EventPoster from '../components/ui/EventPoster.vue'
+import TicketStub from '../components/ui/TicketStub.vue'
+import { formatEventDate, formatTicketStatus } from '../utils/format'
 
 import '../assets/print.css'
 
 const NOT_FOUND_MESSAGE = 'We couldn\'t find those tickets'
 const TICKETS_UNAVAILABLE = UNAVAILABLE_MESSAGE
+
+/** Square QR edge; >= 200 px keeps the symbol scannable on a 360 px phone (req 8.2 of #260). */
+const QR_SIZE_PX = 240
 
 const route = useRoute()
 const bookingId = Number(route.params.id)
@@ -47,16 +56,22 @@ onMounted(async () => {
   }
 })
 
-/** Status labels are text, not colour only (4.2); they come from the shared formatters (#263). */
+/** Only VALID tickets are live credentials; anything else is stamped and never renders a QR. */
+function isScannable(ticket: BookingTicket): boolean {
+  return ticket.status === 'VALID'
+}
+
+/** Status labels are text, not colour only (8.3); they come from the shared formatters (#263). */
 function statusLabel(status: string): string {
   return formatTicketStatus(status)
 }
 
-/** Event day plus wall-clock start; either part may be null on the contract, never both guessed. */
+/** Event day through the shared formatter plus wall-clock start; either part may be null. */
 function formatWhen(event: TicketEvent): string {
+  const day = event.date === null ? null : formatEventDate(event.date)
   const time = formatTime(event.startsAt)
-  const parts = [event.date, time].filter((part: string | null): part is string => part !== null)
-  return parts.length > 0 ? parts.join(' ') : '-'
+  const parts = [day, time].filter((part: string | null): part is string => part !== null)
+  return parts.length > 0 ? parts.join(' · ') : '-'
 }
 
 function formatTime(startsAt: string | null): string | null {
@@ -93,32 +108,57 @@ function printTickets(): void {
       <button type="button" class="print-button" @click="printTickets">Print tickets</button>
       <p v-if="tickets.length === 0" class="empty">This reservation has no tickets yet.</p>
 
-      <article v-for="ticket in tickets" :key="ticket.code" class="ticket-card">
-        <h3 class="ticket-event-name">{{ ticket.event.name }}</h3>
-        <dl class="ticket-details">
-          <dt>Venue</dt>
-          <dd class="ticket-venue">{{ ticket.event.venue }}</dd>
-          <dt>City</dt>
-          <dd class="ticket-city">{{ ticket.event.city }}</dd>
-          <dt>Date</dt>
-          <dd class="ticket-when">{{ formatWhen(ticket.event) }}</dd>
-          <template v-if="ticket.seat !== null">
-            <dt>Seat</dt>
-            <dd class="ticket-seat">{{ ticket.seat }}</dd>
-          </template>
-          <dt>Status</dt>
-          <dd>
-            <span class="ticket-status-badge" :class="`status-${ticket.status.toLowerCase()}`">
-              {{ statusLabel(ticket.status) }}
-            </span>
-          </dd>
-        </dl>
+      <TicketStub
+        v-for="ticket in tickets"
+        :key="ticket.code"
+        orientation="vertical"
+        class="ticket-card"
+        :class="{ 'ticket-card--cancelled': !isScannable(ticket) }"
+        :data-status="ticket.status.toLowerCase()"
+      >
+        <div class="ticket-main">
+          <div class="ticket-head">
+            <EventPoster
+              :event-id="String(ticket.event.id)"
+              :name="ticket.event.name"
+              size="thumbnail"
+            />
+            <h3 class="ticket-event-name">{{ ticket.event.name }}</h3>
+          </div>
 
-        <TicketQr v-if="ticket.status === 'VALID'" :code="ticket.code" />
-        <p v-else class="ticket-not-scannable">
-          This ticket is {{ statusLabel(ticket.status).toLowerCase() }} and can no longer be scanned.
-        </p>
-      </article>
+          <dl class="ticket-details">
+            <dt>Venue</dt>
+            <dd class="ticket-venue">{{ ticket.event.venue }}</dd>
+            <dt>City</dt>
+            <dd class="ticket-city">{{ ticket.event.city }}</dd>
+            <dt>Date</dt>
+            <dd class="ticket-when">{{ formatWhen(ticket.event) }}</dd>
+            <dt>Status</dt>
+            <dd class="ticket-status">{{ statusLabel(ticket.status) }}</dd>
+          </dl>
+
+          <span
+            v-if="!isScannable(ticket)"
+            class="ticket-cancel-stamp"
+            data-testid="ticket-cancel-stamp"
+            aria-hidden="true"
+          >{{ statusLabel(ticket.status) }}</span>
+        </div>
+
+        <template #stub>
+          <p v-if="ticket.seat !== null" class="ticket-seat">
+            <span class="seat-caption">Seat</span>
+            <span class="seat-value">{{ ticket.seat }}</span>
+          </p>
+
+          <div v-if="isScannable(ticket)" class="ticket-qr-wrap">
+            <TicketQr :code="ticket.code" :size="QR_SIZE_PX" />
+          </div>
+          <p v-else class="ticket-not-scannable">
+            This ticket is {{ statusLabel(ticket.status).toLowerCase() }} and can no longer be scanned.
+          </p>
+        </template>
+      </TicketStub>
 
       <RouterLink class="back-link" :to="`/my-reservations/${bookingId}`">
         Back to reservation
@@ -128,32 +168,38 @@ function printTickets(): void {
 </template>
 
 <style scoped>
-.my-tickets {
-  max-width: 560px;
-  margin: 0 auto;
-}
-
+/* The shell (#279) sizes the column from route meta, so no page max-width here. */
 .print-button {
   cursor: pointer;
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-m);
 }
 
-.ticket-card {
-  border: 1px solid #ddd;
-  border-radius: 0.5rem;
-  padding: 1rem;
-  margin-bottom: 1rem;
+.ticket-card + .ticket-card {
+  margin-top: var(--space-l);
+}
+
+.ticket-main {
+  position: relative;
+}
+
+.ticket-head {
+  align-items: center;
+  display: flex;
+  gap: var(--space-s);
 }
 
 .ticket-event-name {
-  margin: 0 0 0.75rem;
+  font-family: var(--font-heading);
+  margin: 0;
+  min-width: 0;
 }
 
 .ticket-details {
   display: grid;
+  gap: var(--space-2xs) var(--space-s);
   grid-template-columns: auto 1fr;
-  gap: 0.25rem 1rem;
-  margin: 0;
+  margin: var(--space-s) 0 0;
+  min-width: 0;
 }
 
 .ticket-details dt {
@@ -162,33 +208,60 @@ function printTickets(): void {
 
 .ticket-details dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.ticket-status-badge {
-  border: 1px solid currentcolor;
-  border-radius: 0.25rem;
-  padding: 0.1rem 0.4rem;
-  font-size: 0.85rem;
+.ticket-status {
+  font-weight: 600;
 }
 
-.status-valid {
-  color: #1b7f3a;
+/* A stamp, not a tint: readable in black and white, and the status is text elsewhere anyway. */
+.ticket-cancel-stamp {
+  border: 3px solid var(--color-background);
+  border-radius: var(--radius-s);
+  color: var(--color-background);
+  font-family: var(--font-heading);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  opacity: 0.8;
+  padding: var(--space-2xs) var(--space-s);
+  pointer-events: none;
+  position: absolute;
+  right: var(--space-2xs);
+  text-transform: uppercase;
+  top: 50%;
+  transform: rotate(-12deg) translateY(-50%);
 }
 
-.status-used {
-  color: #6a6a6a;
+.ticket-seat {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  text-align: center;
 }
 
-.status-void {
-  color: #b00020;
+.seat-caption {
+  font-weight: 600;
+  margin-right: var(--space-2xs);
+}
+
+.seat-value {
+  font-weight: 700;
+}
+
+.ticket-qr-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-xs);
 }
 
 .ticket-not-scannable {
-  margin: 0.75rem 0 0;
   font-style: italic;
+  margin: var(--space-xs) 0 0;
+  text-align: center;
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 </style>
