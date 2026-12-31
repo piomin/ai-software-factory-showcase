@@ -89,6 +89,21 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.query.redirect).toBe('/bookings/42?tab=tickets')
   })
 
+  it('lets a visitor read the public event page without logging in (5.1)', async () => {
+    await router.push('/events/7')
+
+    expect(router.currentRoute.value.name).toBe('event-detail')
+    expect(router.currentRoute.value.params.eventId).toBe('7')
+    expect(document.title).toBe('Event · Ticket Booking')
+  })
+
+  it('sends an unauthenticated visitor away from the seat map the event page links to (5.3)', async () => {
+    await router.push('/events/7/seats')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/events/7/seats')
+  })
+
   it('sends an unauthenticated visitor away from the booking page (6.5)', async () => {
     await router.push('/book/7')
 
@@ -237,5 +252,6 @@ describe('code splitting (N5)', () => {
     expect(routerSource).toContain("component: () => import('./views/ProfileView.vue')")
     expect(routerSource).toContain("component: () => import('./components/SeatMap.vue')")
     expect(routerSource).toContain("component: () => import('./views/NotFoundView.vue')")
+    expect(routerSource).toContain("component: () => import('./views/EventDetailView.vue')")
   })
 })
