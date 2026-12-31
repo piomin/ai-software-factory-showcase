@@ -6,7 +6,7 @@ import { router } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import type { BookingTicket } from '../api/tickets'
 
-const { ticketQrSvg } = vi.hoisted(() => ({ ticketQrSvg: vi.fn<(code: string) => string>() }))
+const { ticketQrSvg } = vi.hoisted(() => ({ ticketQrSvg: vi.fn<(code: string, size?: number) => string>() }))
 
 vi.mock('../utils/ticketQr', () => ({ ticketQrSvg }))
 
@@ -86,6 +86,11 @@ async function mountLoaded(body: unknown): Promise<VueWrapper> {
   return wrapper
 }
 
+/** Edge in CSS pixels the screen asked `ticketQrSvg` for; undefined when it never rendered one. */
+function requestedQrSize(): number {
+  return Number(ticketQrSvg.mock.calls[0]?.[1])
+}
+
 describe('MyTicketsView', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -115,22 +120,34 @@ describe('MyTicketsView', () => {
     expect(wrapper.find('.loading').exists()).toBe(false)
   })
 
-  it('renders every field and a QR from the ticket code only for a VALID ticket', async () => {
+  it('renders a VALID ticket as a paper ticket with a QR from the code only', async () => {
     const wrapper = await mountLoaded([ticket()])
 
     const card = wrapper.get('.ticket-card')
+    expect(card.attributes('data-status')).toBe('valid')
+    expect(card.find('[data-testid="event-poster"]').exists()).toBe(true)
     expect(card.get('.ticket-event-name').text()).toBe('Jazz Evening')
     expect(card.get('.ticket-venue').text()).toBe('Blue Note Club')
     expect(card.get('.ticket-city').text()).toBe('Warsaw')
-    expect(card.get('.ticket-when').text()).toBe('2026-06-15 19:30')
-    expect(card.get('.ticket-seat').text()).toBe('Parter A 3')
-    expect(card.get('.ticket-status-badge').text()).toBe('Valid')
+    expect(card.get('.ticket-when').text()).toBe('Mon, 15 June 2026 · 19:30')
+    expect(card.get('.ticket-status').text()).toBe('Valid')
+    expect(wrapper.find('[data-testid="ticket-cancel-stamp"]').exists()).toBe(false)
 
-    const qr = card.get('[data-testid="ticket-qr"]')
+    // Seat and QR share the tear-off stub (req 8.1 of #260).
+    const coupon = card.get('[data-testid="ticket-stub-coupon"]')
+    expect(coupon.get('.seat-value').text()).toBe('Parter A 3')
+    const qr = coupon.get('[data-testid="ticket-qr"]')
     expect(qr.find('svg').exists()).toBe(true)
     expect(qr.html()).toContain(`data-qr-source="${VALID_CODE}"`)
     expect(ticketQrSvg).toHaveBeenCalledTimes(1)
-    expect(ticketQrSvg).toHaveBeenCalledWith(VALID_CODE)
+    expect(ticketQrSvg).toHaveBeenCalledWith(VALID_CODE, 240)
+  })
+
+  it('renders a QR at least 200 px wide so it scans at the door on a 360 px phone (8.2)', async () => {
+    await mountLoaded([ticket()])
+
+    expect(Number.isFinite(requestedQrSize())).toBe(true)
+    expect(requestedQrSize()).toBeGreaterThanOrEqual(200)
   })
 
   it('omits the seat line and copes with missing event date parts', async () => {
@@ -145,21 +162,29 @@ describe('MyTicketsView', () => {
     expect(wrapper.get('.ticket-when').text()).toBe('-')
   })
 
-  it('labels a USED ticket in text and renders no QR', async () => {
+  it('stamps a USED ticket with its status in text and renders no QR or canvas (8.3)', async () => {
     const wrapper = await mountLoaded([ticket({ code: USED_CODE, status: 'USED' })])
 
-    expect(wrapper.get('.ticket-status-badge').text()).toBe('Used')
+    const card = wrapper.get('.ticket-card')
+    expect(card.attributes('data-status')).toBe('used')
+    expect(card.get('[data-testid="ticket-cancel-stamp"]').text()).toBe('Used')
+    expect(card.get('.ticket-status').text()).toBe('Used')
+
     expect(wrapper.find('[data-testid="ticket-qr"]').exists()).toBe(false)
-    expect(wrapper.find('svg').exists()).toBe(false)
+    expect(wrapper.find('canvas').exists()).toBe(false)
     expect(ticketQrSvg).not.toHaveBeenCalled()
   })
 
-  it('labels a VOID ticket in text and renders no QR', async () => {
+  it('stamps a VOID ticket with its status in text and renders no QR or canvas (8.3)', async () => {
     const wrapper = await mountLoaded([ticket({ code: VOID_CODE, status: 'VOID' })])
 
-    expect(wrapper.get('.ticket-status-badge').text()).toBe('Void')
+    const card = wrapper.get('.ticket-card')
+    expect(card.attributes('data-status')).toBe('void')
+    expect(card.get('[data-testid="ticket-cancel-stamp"]').text()).toBe('Void')
+    expect(card.get('.ticket-status').text()).toBe('Void')
+
     expect(wrapper.find('[data-testid="ticket-qr"]').exists()).toBe(false)
-    expect(wrapper.find('svg').exists()).toBe(false)
+    expect(wrapper.find('canvas').exists()).toBe(false)
     expect(ticketQrSvg).not.toHaveBeenCalled()
   })
 
@@ -214,5 +239,6 @@ describe('MyTicketsView', () => {
 
     expect(wrapper.findAll('.ticket-card')).toHaveLength(3)
     expect(wrapper.findAll('[data-testid="ticket-qr"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="ticket-cancel-stamp"]')).toHaveLength(2)
   })
 })
