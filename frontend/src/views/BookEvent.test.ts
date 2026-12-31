@@ -6,6 +6,10 @@ import { router, setupUnauthorizedRedirect } from '../router'
 import { resetAuth } from '../composables/useAuth'
 import type { Booking } from '../api/bookings'
 import type { Event } from '../api/events'
+// The login screen the 401 bounce redirects to is code-split (N5) and a vitest worker cannot fetch a
+// lazy chunk mid-test, so the redirect asserted below would never finish; caching it here keeps the
+// test honest - production still ships LoginView as its own chunk.
+import '../views/LoginView.vue'
 
 const TOKEN_KEY = 'auth.token'
 const EVENT_PATH = '/api/events/7'

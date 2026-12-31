@@ -2,42 +2,101 @@ import { createRouter, createWebHistory, type NavigationGuard, type RouteRecordR
 
 import { setOnUnauthorized, useAuth } from './composables/useAuth'
 import { safeRedirect } from './utils/redirect'
+// Only the home screen is bundled with the first page; every other screen is code-split so the
+// entry chunk stays small (N5 of #260), and lazy imports are also what keeps a cold start on a
+// slow connection down to the one screen the user asked for.
 import EventListView from './views/EventListView.vue'
-import LoginView from './views/LoginView.vue'
-import RegisterView from './views/RegisterView.vue'
-import ProfileView from './views/ProfileView.vue'
-import MyReservationsView from './views/MyReservationsView.vue'
-import MyEventsView from './views/MyEventsView.vue'
-import CheckInView from './views/CheckInView.vue'
-import BookingDetails from './views/BookingDetails.vue'
-import MyTicketsView from './views/MyTicketsView.vue'
-import BookingView from './views/BookingView.vue'
-import BookEventView from './views/BookEvent.vue'
-import SeatMap from './components/SeatMap.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
     /** When true the guard sends unauthenticated visitors to `/login?redirect=<target>`. */
     requiresAuth?: boolean
+    /** Text of the browser tab title, rendered as `<title> · Ticket Booking` by the afterEach hook. */
+    title?: string
+    /**
+     * Content column the app shell gives the screen: `wide` for lists, seat maps and organizer
+     * tables, `narrow` for forms and single-record panels. Defaults to `wide` when unset.
+     */
+    layout?: 'wide' | 'narrow'
   }
 }
 
 const routes: RouteRecordRaw[] = [
-  { path: '/', name: 'events', component: EventListView },
-  { path: '/login', name: 'login', component: LoginView },
-  { path: '/register', name: 'register', component: RegisterView },
-  { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
-  { path: '/my-reservations', name: 'my-reservations', component: MyReservationsView, meta: { requiresAuth: true } },
-  { path: '/my-events', name: 'my-events', component: MyEventsView, meta: { requiresAuth: true } },
-  { path: '/my-events/:eventId/check-in', name: 'event-check-in', component: CheckInView, meta: { requiresAuth: true } },
-  { path: '/my-reservations/:id', name: 'booking-details', component: BookingDetails, meta: { requiresAuth: true } },
-  { path: '/my-reservations/:id/tickets', name: 'my-tickets', component: MyTicketsView, meta: { requiresAuth: true } },
-  { path: '/bookings/:id', name: 'booking', component: BookingView, meta: { requiresAuth: true } },
-  { path: '/book/:eventId', name: 'book', component: BookEventView, meta: { requiresAuth: true } },
-  { path: '/events/:eventId/seats', name: 'seat-map', component: SeatMap, meta: { requiresAuth: true } },
+  { path: '/', name: 'events', component: EventListView, meta: { title: 'Events', layout: 'wide' } },
+  { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { title: 'Log in', layout: 'narrow' } },
+  { path: '/register', name: 'register', component: () => import('./views/RegisterView.vue'), meta: { title: 'Register', layout: 'narrow' } },
+  {
+    path: '/profile',
+    name: 'profile',
+    component: () => import('./views/ProfileView.vue'),
+    meta: { requiresAuth: true, title: 'Profile', layout: 'narrow' },
+  },
+  {
+    path: '/my-reservations',
+    name: 'my-reservations',
+    component: () => import('./views/MyReservationsView.vue'),
+    meta: { requiresAuth: true, title: 'My reservations', layout: 'wide' },
+  },
+  {
+    path: '/my-events',
+    name: 'my-events',
+    component: () => import('./views/MyEventsView.vue'),
+    meta: { requiresAuth: true, title: 'My events', layout: 'wide' },
+  },
+  {
+    path: '/my-events/:eventId/check-in',
+    name: 'event-check-in',
+    component: () => import('./views/CheckInView.vue'),
+    meta: { requiresAuth: true, title: 'Ticket check-in', layout: 'wide' },
+  },
+  {
+    path: '/my-reservations/:id',
+    name: 'booking-details',
+    component: () => import('./views/BookingDetails.vue'),
+    meta: { requiresAuth: true, title: 'Reservation', layout: 'narrow' },
+  },
+  {
+    path: '/my-reservations/:id/tickets',
+    name: 'my-tickets',
+    component: () => import('./views/MyTicketsView.vue'),
+    meta: { requiresAuth: true, title: 'Tickets', layout: 'narrow' },
+  },
+  {
+    path: '/bookings/:id',
+    name: 'booking',
+    component: () => import('./views/BookingView.vue'),
+    meta: { requiresAuth: true, title: 'Booking', layout: 'narrow' },
+  },
+  {
+    path: '/book/:eventId',
+    name: 'book',
+    component: () => import('./views/BookEvent.vue'),
+    meta: { requiresAuth: true, title: 'Book tickets', layout: 'narrow' },
+  },
+  {
+    path: '/events/:eventId/seats',
+    name: 'seat-map',
+    component: () => import('./components/SeatMap.vue'),
+    meta: { requiresAuth: true, title: 'Choose seats', layout: 'wide' },
+  },
+  // Catch-all (req 2.5 of #260): any path the app does not know renders the designed 404 screen
+  // instead of an empty page; it is public so a lost visitor can always get back to the events.
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    component: () => import('./views/NotFoundView.vue'),
+    meta: { title: 'Page not found', layout: 'narrow' },
+  },
 ]
 
 export const LOGIN_PATH = '/login'
+
+export const APP_TITLE = 'Ticket Booking'
+
+/** Tab title for a route: `Screen · Ticket Booking`, and the bare app title when a route has none. */
+export function documentTitleOf(routeTitle: string | undefined): string {
+  return routeTitle === undefined || routeTitle === '' ? APP_TITLE : `${routeTitle} · ${APP_TITLE}`
+}
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -63,6 +122,11 @@ export const authGuard: NavigationGuard = (to) => {
 }
 
 router.beforeEach(authGuard)
+
+/** Gives every screen its own document title (req 2.4 of #260), including the 404 screen. */
+router.afterEach((to) => {
+  document.title = documentTitleOf(to.meta.title)
+})
 
 /**
  * Hooks the 401 handler from `useAuth` (6.4): when any call reveals an expired token the token is

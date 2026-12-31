@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 
-import { router, setupUnauthorizedRedirect } from './router'
+import { router, documentTitleOf, setupUnauthorizedRedirect } from './router'
+import routerSource from './router.ts?raw'
 import { resetAuth, useAuth } from './composables/useAuth'
 import { getProfile } from './api/auth'
 
@@ -170,5 +171,71 @@ describe('router auth guard', () => {
     expect(router.currentRoute.value.path).toBe('/login')
     expect(router.currentRoute.value.query.redirect).toBe('/profile')
     expect(useAuth().token.value).toBeNull()
+  })
+})
+
+describe('document titles (req 2.4)', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    signOut()
+    await router.replace('/')
+  })
+
+  it('titles the screen the user is on', async () => {
+    expect(document.title).toBe('Events · Ticket Booking')
+
+    await router.replace('/register')
+
+    expect(document.title).toBe('Register · Ticket Booking')
+  })
+
+  it('titles a protected screen once the user is allowed in', async () => {
+    signIn()
+
+    await router.push('/profile')
+
+    expect(document.title).toBe('Profile · Ticket Booking')
+  })
+
+  it('falls back to the plain app title when a route declares no title', () => {
+    expect(documentTitleOf(undefined)).toBe('Ticket Booking')
+    expect(documentTitleOf('')).toBe('Ticket Booking')
+    expect(documentTitleOf('Tickets')).toBe('Tickets · Ticket Booking')
+  })
+})
+
+describe('404 catch-all (req 2.5)', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks()
+    signOut()
+    await router.replace('/')
+  })
+
+  it('routes an unknown path to the 404 screen and titles it', async () => {
+    await router.push('/tickets/lost-and-found')
+
+    expect(router.currentRoute.value.name).toBe('not-found')
+    expect(router.currentRoute.value.meta.title).toBe('Page not found')
+    expect(document.title).toBe('Page not found · Ticket Booking')
+  })
+
+  it('does not swallow a known path just because it is unknown to the visitor', async () => {
+    await router.push('/login')
+
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.name).not.toBe('not-found')
+  })
+})
+
+describe('code splitting (N5)', () => {
+  it('bundles only the home screen with the entry chunk', () => {
+    const eager = routerSource
+      .match(/^import\s+(\w+)\s+from\s+'\.\/(?:views|components)\/[^']+'/gmu)
+      ?.map((line) => line.replace(/^import\s+(\w+)\s+from\s+'.*'$/u, '$1')) ?? []
+
+    expect(eager).toEqual(['EventListView'])
+    expect(routerSource).toContain("component: () => import('./views/ProfileView.vue')")
+    expect(routerSource).toContain("component: () => import('./components/SeatMap.vue')")
+    expect(routerSource).toContain("component: () => import('./views/NotFoundView.vue')")
   })
 })
