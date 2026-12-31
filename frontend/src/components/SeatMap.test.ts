@@ -564,7 +564,7 @@ describe('SeatMap', () => {
     expect(seats[1]).toContain('VIP')
     expect(normalize(wrapper.get('.confirmation .booking-amount').text())).toContain('100,00 zł')
     expect(wrapper.get('.confirmation .booking-expires').text()).toBe('2025-07-20T10:15:00')
-    expect(wrapper.get('.confirmation .reservation-link').attributes('href')).toBe('/bookings/42')
+    expect(wrapper.get('.confirmation .reservation-link').attributes('href')).toBe('/my-reservations/42')
   })
 
   it('shows the ticket count for a legacy seat-less booking instead of an empty seat list', async () => {

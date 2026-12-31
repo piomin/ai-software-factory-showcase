@@ -86,7 +86,23 @@ describe('router auth guard', () => {
     await router.push('/bookings/42?tab=tickets')
 
     expect(router.currentRoute.value.path).toBe('/login')
-    expect(router.currentRoute.value.query.redirect).toBe('/bookings/42?tab=tickets')
+    expect(router.currentRoute.value.query.redirect).toBe('/my-reservations/42?tab=tickets')
+  })
+
+  it('redirects the legacy /bookings/:id path to the reservation screen (req 7.1)', async () => {
+    signIn()
+
+    await router.push('/bookings/42?tab=tickets')
+
+    expect(router.currentRoute.value.name).toBe('booking-details')
+    expect(router.currentRoute.value.path).toBe('/my-reservations/42')
+    expect(router.currentRoute.value.params.id).toBe('42')
+    expect(router.currentRoute.value.query.tab).toBe('tickets')
+  })
+
+  it('no longer mounts the /bookings placeholder screen', () => {
+    expect(router.getRoutes().some((route) => route.name === 'booking')).toBe(false)
+    expect(routerSource).not.toContain('BookingView')
   })
 
   it('sends an unauthenticated visitor away from the booking page (6.5)', async () => {

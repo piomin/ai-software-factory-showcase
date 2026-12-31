@@ -1,31 +1,38 @@
 <script setup lang="ts">
 /**
- * Reservations screen (req 4.2/4.3): the bookings of the signed-in customer, in the order the
- * booking-service returns them (newest first) - never re-sorted here, the server owns the order.
- * Each row links to the details page. Names are resolved through the event API and a row that
- * cannot be resolved falls back to `Event #<id>` so a lookup failure never blanks the list.
+ * Reservations screen (req 4.2/4.3, ticket-stub list per req 7.6 of #260): the bookings of the
+ * signed-in customer, in the order the booking-service returns them (newest first) - never
+ * re-sorted here, the server owns the order. Each reservation is a `TicketStub` with a poster
+ * thumbnail, event name and day, seats, amount, a `StatusBadge` and exactly one next action:
+ * pay an unpaid reservation, open the tickets of a confirmed one, or just view the rest.
+ * Names are resolved through the event API and a row that cannot be resolved falls back to
+ * `Event #<id>` so a lookup failure never blanks the list.
  * Seat-based bookings list their seats (sector, row and number) instead of the ticket count;
  * bookings created before seat selection keep showing it and never render an empty seat cell.
  */
 import { onMounted, ref } from 'vue'
 
 import { ApiError, fetchMyBookings, type Booking, type SeatOnBooking } from '../api/bookings'
-import { fetchEvents } from '../api/events'
+import { fetchEvents, type Event } from '../api/events'
+import EventPoster from '../components/ui/EventPoster.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import TicketStub from '../components/ui/TicketStub.vue'
+import { formatEventDate, formatPln } from '../utils/format'
 
 /** Shown for 5xx, unparseable bodies and network failures (N3). */
 const RESERVATIONS_UNAVAILABLE = 'Your reservations are temporarily unavailable, please try again later'
 
 const bookings = ref<Booking[]>([])
-const eventNames = ref<Record<number, string>>({})
+const eventsById = ref<Record<number, Event>>({})
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 
 onMounted(async () => {
   loading.value = true
   try {
-    const [loaded, names] = await Promise.all([fetchMyBookings(), loadEventNames()])
+    const [loaded, events] = await Promise.all([fetchMyBookings(), loadEvents()])
     bookings.value = loaded
-    eventNames.value = names
+    eventsById.value = events
   } catch (reason: unknown) {
     loadError.value = messageOf(reason)
   } finally {
@@ -33,17 +40,22 @@ onMounted(async () => {
   }
 })
 
-async function loadEventNames(): Promise<Record<number, string>> {
+async function loadEvents(): Promise<Record<number, Event>> {
   try {
     const events = await fetchEvents()
-    return Object.fromEntries(events.map((event) => [event.id, event.name]))
+    return Object.fromEntries(events.map((event) => [event.id, event]))
   } catch {
     return {}
   }
 }
 
 function eventName(eventId: number): string {
-  return eventNames.value[eventId] ?? `Event #${eventId}`
+  return eventsById.value[eventId]?.name ?? `Event #${eventId}`
+}
+
+/** The event day through the shared formatter; unknown events render the shared missing text. */
+function eventDate(eventId: number): string {
+  return formatEventDate(eventsById.value[eventId]?.date)
 }
 
 function seatsOf(booking: Booking): SeatOnBooking[] {
@@ -52,6 +64,17 @@ function seatsOf(booking: Booking): SeatOnBooking[] {
 
 function hasSeats(booking: Booking): boolean {
   return seatsOf(booking).length > 0
+}
+
+/** The one thing the customer can usefully do with this reservation right now (req 7.6). */
+function actionOf(booking: Booking): { label: string; to: string } {
+  if (booking.status === 'PENDING_PAYMENT') {
+    return { label: 'Pay', to: `/my-reservations/${booking.id}` }
+  }
+  if (booking.status === 'CONFIRMED') {
+    return { label: 'Open tickets', to: `/my-reservations/${booking.id}/tickets` }
+  }
+  return { label: 'View', to: `/my-reservations/${booking.id}` }
 }
 
 function messageOf(reason: unknown): string {
@@ -70,57 +93,68 @@ function messageOf(reason: unknown): string {
     <p v-else-if="loadError" class="error load-error" role="alert">{{ loadError }}</p>
     <p v-else-if="bookings.length === 0" class="empty">You have no reservations yet.</p>
 
-    <table v-else class="booking-table">
-      <thead>
-        <tr>
-          <th>Event</th>
-          <th>Tickets</th>
-          <th>Status</th>
-          <th>Details</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="booking in bookings" :key="booking.id" class="booking-row">
-          <td class="event-name">{{ eventName(booking.eventId) }}</td>
-          <td class="tickets">
-            <template v-if="hasSeats(booking)">
-              <span v-for="seat in seatsOf(booking)" :key="seat.seatId" class="booking-seat">
-                {{ seat.sectorName }}, Row {{ seat.row }}, Seat {{ seat.number }}
-              </span>
-            </template>
-            <template v-else>{{ booking.tickets }}</template>
-          </td>
-          <td class="status">{{ booking.status }}</td>
-          <td>
-            <RouterLink class="details-link" :to="`/my-reservations/${booking.id}`">View</RouterLink>
+    <ul v-else class="booking-list">
+      <li v-for="booking in bookings" :key="booking.id" class="booking-row">
+        <TicketStub orientation="horizontal">
+          <div class="ticket-head">
+            <EventPoster :event-id="String(booking.eventId)" :name="eventName(booking.eventId)" size="thumbnail" />
+            <div class="ticket-summary">
+              <h3 class="event-name">{{ eventName(booking.eventId) }}</h3>
+              <p class="booking-date">{{ eventDate(booking.eventId) }}</p>
+              <p v-if="hasSeats(booking)" class="booking-seats">
+                <span v-for="seat in seatsOf(booking)" :key="seat.seatId" class="booking-seat">
+                  {{ seat.sectorName }}, Row {{ seat.row }}, Seat {{ seat.number }}
+                </span>
+              </p>
+              <p v-else class="tickets">{{ booking.tickets }}</p>
+            </div>
+          </div>
+
+          <template #stub>
+            <p class="booking-amount">{{ formatPln(booking.amount) }}</p>
+            <p class="stub-status">
+              <StatusBadge class="status" :status="booking.status" />
+            </p>
             <RouterLink
-              v-if="booking.status === 'CONFIRMED'"
-              class="tickets-link"
-              :to="`/my-reservations/${booking.id}/tickets`"
-            >Tickets</RouterLink>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              class="next-action"
+              :class="booking.status === 'PENDING_PAYMENT' ? 'pay-link' : booking.status === 'CONFIRMED' ? 'tickets-link' : 'view-link'"
+              :to="actionOf(booking).to"
+            >{{ actionOf(booking).label }}</RouterLink>
+          </template>
+        </TicketStub>
+      </li>
+    </ul>
   </section>
 </template>
 
 <style scoped>
-.my-reservations {
-  max-width: 720px;
-  margin: 0 auto;
+/* The shell (#279) sizes the column from route meta, so no page max-width here. */
+.booking-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.booking-table {
-  width: 100%;
-  border-collapse: collapse;
+.ticket-head {
+  align-items: center;
+  display: flex;
+  gap: var(--space-s);
 }
 
-.booking-table th,
-.booking-table td {
-  text-align: left;
-  padding: 0.5rem;
-  border-bottom: 1px solid #ddd;
+.event-name {
+  font-family: var(--font-heading);
+  margin: 0;
+}
+
+.booking-date {
+  margin: var(--space-2xs) 0 0;
+}
+
+.booking-seats {
+  margin: var(--space-2xs) 0 0;
 }
 
 .booking-seat {
@@ -129,10 +163,30 @@ function messageOf(reason: unknown): string {
 }
 
 .booking-seat + .booking-seat {
-  margin-top: 0.15rem;
+  margin-top: var(--space-3xs);
+}
+
+.tickets {
+  margin: var(--space-2xs) 0 0;
+}
+
+.booking-amount {
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin: 0;
+}
+
+.stub-status {
+  margin: var(--space-2xs) 0 0;
+}
+
+.next-action {
+  display: inline-block;
+  margin-top: var(--space-s);
 }
 
 .error {
-  color: #b00020;
+  color: var(--color-danger);
 }
 </style>

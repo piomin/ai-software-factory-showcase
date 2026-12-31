@@ -173,9 +173,76 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.booking-id').text()).toBe('42')
     expect(wrapper.get('.event-name').text()).toBe('Jazz Evening')
     expect(wrapper.get('.booking-tickets').text()).toBe('3')
-    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.get('.booking-status').text()).toBe('Awaiting payment')
     expect(normalize(wrapper.get('.booking-amount').text())).toBe('389,97 zł')
     expect(wrapper.get('.booking-countdown').text()).toBe('05:00 left')
+  })
+
+  it('draws the reservation on a paper ticket with a poster thumbnail (req 7.2)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="ticket-stub"]').exists()).toBe(true)
+    const poster = wrapper.get('[data-testid="event-poster"]')
+    expect(poster.attributes('data-size')).toBe('thumbnail')
+    expect(wrapper.find('.reservation-details').exists()).toBe(true)
+  })
+
+  it('emphasises the countdown during its last two minutes (req 7.2)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:13:30', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const countdown = wrapper.get('.booking-countdown')
+    expect(countdown.text()).toBe('01:30 left')
+    expect(countdown.classes()).toContain('is-urgent')
+  })
+
+  it('keeps the plain countdown style while more than two minutes are left', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.booking-countdown').text()).toBe('05:00 left')
+    expect(wrapper.get('.booking-countdown').classes()).not.toContain('is-urgent')
+  })
+
+  it('drops the emphasis once the window has expired', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:14:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.booking-countdown').classes()).toContain('is-urgent')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(wrapper.get('.booking-countdown').text()).toBe('Payment window expired')
+    expect(wrapper.get('.booking-countdown').classes()).not.toContain('is-urgent')
   })
 
   it('shows every booked seat as sector, row and number', async () => {
@@ -384,7 +451,7 @@ describe('BookingDetails', () => {
     await payWith(wrapper, GOOD_CARD)
 
     expect(postedBodies(PAY_PATH)).toEqual([JSON.stringify(GOOD_CARD)])
-    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
     expect(wrapper.get('.payment-confirmed').text()).toContain('card ending 1111')
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     expect(wrapper.find('.booking-countdown').exists()).toBe(false)
@@ -411,7 +478,7 @@ describe('BookingDetails', () => {
 
     expect(wrapper.find('.load-error').exists()).toBe(false)
     expect(wrapper.get('.booking-id').text()).toBe('42')
-    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
   })
 
@@ -431,7 +498,7 @@ describe('BookingDetails', () => {
 
     await payWith(wrapper, GOOD_CARD)
 
-    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     expect(wrapper.find('.booking-countdown').exists()).toBe(false)
     expect(postedBodies(PAY_PATH)).toHaveLength(1)
@@ -470,7 +537,7 @@ describe('BookingDetails', () => {
     }
 
     expect(postedBodies(PAY_PATH)).toHaveLength(1)
-    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
   })
 
   it('shows the service problem text when the window closed in the meantime (409)', async () => {
@@ -490,7 +557,7 @@ describe('BookingDetails', () => {
     await payWith(wrapper, GOOD_CARD)
 
     expect(wrapper.get('.payment-error').text()).toBe('Reservation 42 is already paid or expired')
-    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.get('.booking-status').text()).toBe('Awaiting payment')
     expect(wrapper.find('form.payment-form').exists()).toBe(true)
   })
 
@@ -514,7 +581,7 @@ describe('BookingDetails', () => {
     await payWith(wrapper, DECLINE_CARD)
 
     expect(wrapper.get('.payment-error').text()).toBe('The card was declined by the issuing bank')
-    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.get('.booking-status').text()).toBe('Awaiting payment')
     expect(wrapper.find('form.payment-form').exists()).toBe(true)
     expect(wrapper.find('.payment-confirmed').exists()).toBe(false)
 
@@ -522,7 +589,7 @@ describe('BookingDetails', () => {
 
     expect(postedBodies(PAY_PATH)).toEqual([JSON.stringify(DECLINE_CARD), JSON.stringify(GOOD_CARD)])
     expect(wrapper.find('.payment-error').exists()).toBe(false)
-    expect(wrapper.get('.booking-status').text()).toBe('CONFIRMED')
+    expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
   })
 
   it('refuses an empty card form without asking the service', async () => {
@@ -585,7 +652,7 @@ describe('BookingDetails', () => {
 
     expect(postedBodies(CANCEL_PATH)).toHaveLength(1)
     expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(false)
-    expect(wrapper.get('.booking-status').text()).toBe('CANCELLED')
+    expect(wrapper.get('.booking-status').text()).toBe('Cancelled')
     expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
   })
 
@@ -607,7 +674,7 @@ describe('BookingDetails', () => {
 
     expect(postedBodies(CANCEL_PATH)).toHaveLength(0)
     expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(false)
-    expect(wrapper.get('.booking-status').text()).toBe('PENDING_PAYMENT')
+    expect(wrapper.get('.booking-status').text()).toBe('Awaiting payment')
     expect(wrapper.find('form.payment-form').exists()).toBe(true)
   })
 
@@ -630,14 +697,14 @@ describe('BookingDetails', () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     expect(postedBodies(CANCEL_PATH)).toHaveLength(1)
-    expect(wrapper.get('.booking-status').text()).toBe('CANCELLED')
+    expect(wrapper.get('.booking-status').text()).toBe('Cancelled')
     expect(wrapper.find('.booking-countdown').exists()).toBe(false)
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
   })
 
   it.each([['CANCELLED', cancelledBooking], ['EXPIRED', expiredBooking]] as const)(
-    'offers neither a card form nor a cancel button for a %s reservation and keeps the raw expiry',
+    'offers neither a card form nor a cancel button for a %s reservation and shows the expiry in words',
     async (_status, stored) => {
       await signInAtDetails()
       mockEndpoints({
@@ -651,7 +718,7 @@ describe('BookingDetails', () => {
       expect(wrapper.find('form.payment-form').exists()).toBe(false)
       expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
       expect(wrapper.find('.booking-countdown').exists()).toBe(false)
-      expect(wrapper.get('.booking-expires').text()).toBe('2025-07-20T10:15:00')
+      expect(wrapper.get('.booking-expires').text()).toBe('Sun, 20 July 2025 · 10:15')
     },
   )
 })

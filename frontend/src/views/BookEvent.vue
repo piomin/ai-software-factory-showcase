@@ -116,7 +116,7 @@ function messageOf(reason: unknown, unavailable: string): string {
           <dt>Amount</dt>
           <dd class="booking-amount">{{ formatPln(created.amount) }}</dd>
         </dl>
-        <RouterLink class="reservation-link" :to="`/bookings/${created.id}`">View reservation</RouterLink>
+        <RouterLink class="reservation-link" :to="`/my-reservations/${created.id}`">View reservation</RouterLink>
       </section>
     </template>
   </section>
