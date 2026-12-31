@@ -282,6 +282,19 @@ describe('SeatMap', () => {
     expect(wrapper.findAll('.seat--sold')).toHaveLength(2)
   })
 
+  it('names the seat flow "Choose seats" and links back to booking without seats (#319)', async () => {
+    await signInAtSeatMap()
+    mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })
+
+    const wrapper = mountSeatMap()
+    await flushPromises()
+
+    expect(wrapper.get('.map-heading').text()).toBe('Choose seats')
+    const link = wrapper.get('.book-without-seats-link')
+    expect(link.text()).toBe('Book without choosing seats')
+    expect(link.attributes('href')).toBe('/book/7')
+  })
+
   it('wraps every sector rows in its own horizontal scroll container with sticky row labels', async () => {
     await signInAtSeatMap()
     mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: seatMap() } })

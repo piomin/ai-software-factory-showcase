@@ -47,7 +47,9 @@
  * last row, a focused seat or a message.
  *
  * A header names the event the map belongs to - name, date and venue read from the event API - with a
- * link back to the event list (1.5). When the loaded event is not bookable (FINISHED, CANCELLED, DRAFT
+ * link back to the event list (1.5). The "Choose seats" heading is paired with a link to the quantity
+ * flow ("Book without choosing seats", /book/:eventId, #319), the two booking modes naming each other.
+ * When the loaded event is not bookable (FINISHED, CANCELLED, DRAFT
  * or sold out) a clear message replaces the reserve action and every seat button is disabled, so the
  * customer learns about a finished event before trying to reserve (1.6). An event that fails to load
  * only degrades the header: the map stays usable and the header offers a retry.
@@ -556,6 +558,10 @@ async function onReserve(): Promise<void> {
       <p v-if="notBookableMessage !== ''" class="event-not-bookable" role="alert">{{ notBookableMessage }}</p>
 
       <h3 class="map-heading">Choose seats</h3>
+      <p class="mode-switch">
+        No preference for seats?
+        <RouterLink class="book-without-seats-link" :to="`/book/${eventId}`">Book without choosing seats</RouterLink>
+      </p>
 
       <div class="map-header">
         <button class="refresh" type="button" :disabled="loading || refreshing" @click="load">Refresh</button>
@@ -759,6 +765,12 @@ async function onReserve(): Promise<void> {
   display: flex;
   gap: var(--space-s);
   margin-bottom: var(--space-m);
+}
+
+/* #319: entry to the other booking flow, quiet under the "Choose seats" heading. */
+.mode-switch {
+  color: var(--color-text-muted);
+  margin: 0 0 var(--space-m);
 }
 
 .refresh-retry {
