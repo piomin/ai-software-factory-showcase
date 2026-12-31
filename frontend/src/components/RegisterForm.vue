@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import { ApiError, register } from '../api/auth'
+import { redirectQuery } from '../utils/redirect'
 
 /**
  * Sign-up form (req 1.1-1.4). The checks below run before any request, so an invalid form never
@@ -11,6 +13,11 @@ import { ApiError, register } from '../api/auth'
 const MIN_PASSWORD_LENGTH = 8
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const DUPLICATE_EMAIL_MESSAGE = 'This e-mail address is already registered'
+
+const route = useRoute()
+
+/** Login link that forwards the (validated) redirect so the customer returns to their target. */
+const loginTo = computed(() => ({ path: '/login', query: redirectQuery(route.query.redirect) }))
 
 const email = ref('')
 const displayName = ref('')
@@ -83,7 +90,7 @@ async function onSubmit(): Promise<void> {
     <h2>Register</h2>
     <div v-if="registered" class="confirmation" role="status">
       <p>Account created, you can now log in.</p>
-      <RouterLink class="login-link" to="/login">Log in</RouterLink>
+      <RouterLink class="login-link" :to="loginTo">Log in</RouterLink>
     </div>
     <form v-else novalidate @submit.prevent="onSubmit">
       <p v-if="serverMessage !== null" class="form-error" role="alert">{{ serverMessage }}</p>
