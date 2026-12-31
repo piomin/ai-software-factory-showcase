@@ -12,15 +12,26 @@
  * a second click restores the free look (1.1/1.2); a legend explains all four states (1.3), hovering
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
  * changes (N2/N3).
+ *
+ * A header names the event the map belongs to - name, date and venue read from the event API - with a
+ * link back to the event list (1.5). When the loaded event is not bookable (FINISHED, CANCELLED, DRAFT
+ * or sold out) a clear message replaces the reserve action and every seat button is disabled, so the
+ * customer learns about a finished event before trying to reserve (1.6). An event that fails to load
+ * only degrades the header: the map stays usable and the header offers a retry.
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { useSeatMap } from '../composables/useSeatMap'
 import { fetchBooking, type Booking } from '../api/bookings'
+import { ApiError, fetchEvent, type Event } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
+import { formatEventDate } from '../utils/format'
 import BookingSummary from './BookingSummary.vue'
 import type { Seat, SeatStatus } from '../api/seats'
+
+/** Shown for 5xx, unparseable bodies and network failures while reading the event (N3). */
+const EVENT_UNAVAILABLE = 'Event details are temporarily unavailable, please try again later'
 
 const route = useRoute()
 const eventId = Number(route.params.eventId)
@@ -47,6 +58,56 @@ const customerName = ref('')
 
 /** Authoritative copy of the booking shown in the confirmation; starts from the created one. */
 const confirmation = ref<Booking | null>(null)
+
+const event = ref<Event | null>(null)
+const eventLoading = ref(true)
+const eventError = ref<string | null>(null)
+
+/** Loads (or reloads after a failure) the event shown in the header; a failure never hides the map. */
+async function loadEvent(): Promise<void> {
+  eventLoading.value = true
+  eventError.value = null
+  try {
+    event.value = await fetchEvent(eventId)
+  } catch (reason: unknown) {
+    eventError.value = eventErrorMessage(reason)
+  } finally {
+    eventLoading.value = false
+  }
+}
+
+onMounted(loadEvent)
+
+function eventErrorMessage(reason: unknown): string {
+  if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
+    return reason.detail
+  }
+  return EVENT_UNAVAILABLE
+}
+
+/**
+ * Non-empty when the loaded event can no longer be booked (1.6); it is the single guard the seat
+ * buttons, the selection handlers and the reserve action check. Empty while the event is still
+ * loading or failed to load - then nothing is known against booking, so the map stays usable.
+ */
+const notBookableMessage = computed(() => {
+  if (event.value === null) {
+    return ''
+  }
+  if (event.value.status === 'FINISHED') {
+    return 'This event is finished'
+  }
+  if (event.value.status === 'CANCELLED') {
+    return 'This event is cancelled'
+  }
+  if (event.value.status === 'DRAFT') {
+    return 'This event is not on sale yet'
+  }
+  if (event.value.availableTickets === 0) {
+    return 'This event is sold out'
+  }
+  return ''
+})
 
 const STATUS_LABEL: Record<SeatStatus, string> = {
   FREE: 'Free',
@@ -126,7 +187,15 @@ function unavailableLabel(seat: { sectorName: string; row: string; number: numbe
   return `${seat.sectorName}, Row ${seat.row}, Seat ${seat.number} (${seat.status})`
 }
 
+/** A seat is only clickable while it is free and the event can still be booked (1.6). */
+function seatDisabled(seat: Seat): boolean {
+  return seat.status !== 'FREE' || notBookableMessage.value !== ''
+}
+
 function onSeatClick(seat: Seat): void {
+  if (notBookableMessage.value !== '') {
+    return
+  }
   const wasSelected = isSelected(seat.id)
   toggleSeat(seat)
   if (seat.status !== 'FREE') {
@@ -137,7 +206,7 @@ function onSeatClick(seat: Seat): void {
 
 /** Surfaces row, number and price of a selectable seat while it is hovered or focused. */
 function inspectSeat(seat: Seat): void {
-  if (seat.status !== 'FREE') {
+  if (seat.status !== 'FREE' || notBookableMessage.value !== '') {
     return
   }
   inspectedSeat.value = seat
@@ -148,6 +217,9 @@ function clearInspectedSeat(): void {
 }
 
 async function onReserve(): Promise<void> {
+  if (notBookableMessage.value !== '') {
+    return
+  }
   const placed = await reserve(customerName.value)
   if (placed === null) {
     return
@@ -163,7 +235,21 @@ async function onReserve(): Promise<void> {
 
 <template>
   <section class="seat-map">
-    <h2>Choose seats</h2>
+    <header class="event-header">
+      <RouterLink class="back-link" to="/">Back to events</RouterLink>
+      <p v-if="eventLoading" class="event-loading">Loading event...</p>
+      <template v-else-if="eventError !== null">
+        <p class="error event-error" role="alert">Error: {{ eventError }}</p>
+        <button class="event-retry" type="button" @click="loadEvent">Retry</button>
+      </template>
+      <div v-else-if="event !== null" class="event-summary">
+        <h2 class="event-name">{{ event.name }}</h2>
+        <p class="event-meta">
+          <span class="event-date">{{ formatEventDate(event.date) }}</span>
+          <span class="event-venue">{{ event.venue }}</span>
+        </p>
+      </div>
+    </header>
 
     <p v-if="loading" class="loading">Loading seat map...</p>
     <template v-else-if="loadError">
@@ -178,6 +264,10 @@ async function onReserve(): Promise<void> {
           {{ unavailableLabel(seat) }}
         </li>
       </ul>
+
+      <p v-if="notBookableMessage !== ''" class="event-not-bookable" role="alert">{{ notBookableMessage }}</p>
+
+      <h3 class="map-heading">Choose seats</h3>
 
       <div class="map-header">
         <button class="refresh" type="button" :disabled="loading" @click="load">Refresh</button>
@@ -208,7 +298,7 @@ async function onReserve(): Promise<void> {
               class="seat"
               :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
               type="button"
-              :disabled="seat.status !== 'FREE'"
+              :disabled="seatDisabled(seat)"
               :aria-pressed="isSelected(seat.id)"
               :aria-label="seatLabel(seat)"
               :title="seatTitle(seat)"
@@ -240,17 +330,19 @@ async function onReserve(): Promise<void> {
           <p class="total">Total: {{ formatPln(total) }}</p>
           <p class="selection-announcement" role="status">{{ announcement }}</p>
 
-          <label for="customer-name">Customer name</label>
-          <input id="customer-name" v-model="customerName" name="customerName" type="text" />
+          <template v-if="notBookableMessage === ''">
+            <label for="customer-name">Customer name</label>
+            <input id="customer-name" v-model="customerName" name="customerName" type="text" />
 
-          <button
-            class="reserve"
-            type="button"
-            :disabled="!canReserve || reserving"
-            @click="onReserve"
-          >
-            Reserve seats
-          </button>
+            <button
+              class="reserve"
+              type="button"
+              :disabled="!canReserve || reserving"
+              @click="onReserve"
+            >
+              Reserve seats
+            </button>
+          </template>
         </aside>
       </div>
 
@@ -267,6 +359,30 @@ async function onReserve(): Promise<void> {
 .seat-map {
   max-width: 900px;
   margin: 0 auto;
+}
+
+.event-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 1.5rem;
+}
+
+.event-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0;
+  color: #444;
+}
+
+.event-name {
+  margin: 0;
+}
+
+.event-not-bookable {
+  color: #b00020;
+  font-weight: 600;
 }
 
 .map-header {
