@@ -17,6 +17,12 @@
  * or focusing a free seat exposes row, number and price and a polite live region announces selection
  * changes (N2/N3).
  *
+ * On phones the seat grid scrolls inside its own container (`.seat-grid-scroll`, overflow-x: auto) so
+ * the page itself never scrolls sideways from 360 to 1920 px; the row labels stay pinned to the left
+ * while the grid scrolls and every seat is at least a 24x24 px touch target (2.6, 3.1, 3.2, N4). The
+ * map area reserves bottom space and seats carry a scroll-margin so the fixed bottom summary bar never
+ * hides the last row, a focused seat or a message.
+ *
  * A header names the event the map belongs to - name, date and venue read from the event API - with a
  * link back to the event list (1.5). When the loaded event is not bookable (FINISHED, CANCELLED, DRAFT
  * or sold out) a clear message replaces the reserve action and every seat button is disabled, so the
@@ -309,30 +315,32 @@ async function onReserve(): Promise<void> {
               <span class="sector-name">{{ group.sector.name }}</span>
               <span class="sector-price">{{ formatPln(group.sector.price) }}</span>
             </h3>
-            <div v-for="row in group.rows" :key="row.row" class="seat-row">
-              <span class="row-label">Row {{ row.row }}</span>
-              <button
-                v-for="seat in row.seats"
-                :key="seat.id"
-                class="seat"
-                :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
-                type="button"
-                :disabled="seatDisabled(seat)"
-                :aria-pressed="isSelected(seat.id)"
-                :aria-label="seatLabel(seat)"
-                :title="seatTitle(seat)"
-                @click="onSeatClick(seat)"
-                @keydown.enter.prevent="onSeatClick(seat)"
-                @keydown.space.prevent="onSeatClick(seat)"
-                @mouseenter="inspectSeat(seat)"
-                @mouseleave="clearInspectedSeat"
-                @focus="inspectSeat(seat)"
-                @blur="clearInspectedSeat"
-              >
-                <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
-                <span class="seat-number">{{ seat.number }}</span>
-                <span class="seat-status">{{ seatStatusText(seat) }}</span>
-              </button>
+            <div class="seat-grid-scroll">
+              <div v-for="row in group.rows" :key="row.row" class="seat-row">
+                <span class="row-label">Row {{ row.row }}</span>
+                <button
+                  v-for="seat in row.seats"
+                  :key="seat.id"
+                  class="seat"
+                  :class="[`seat--${seat.status.toLowerCase()}`, { 'seat--selected': isSelectedFree(seat) }]"
+                  type="button"
+                  :disabled="seatDisabled(seat)"
+                  :aria-pressed="isSelected(seat.id)"
+                  :aria-label="seatLabel(seat)"
+                  :title="seatTitle(seat)"
+                  @click="onSeatClick(seat)"
+                  @keydown.enter.prevent="onSeatClick(seat)"
+                  @keydown.space.prevent="onSeatClick(seat)"
+                  @mouseenter="inspectSeat(seat)"
+                  @mouseleave="clearInspectedSeat"
+                  @focus="inspectSeat(seat)"
+                  @blur="clearInspectedSeat"
+                >
+                  <span class="seat-symbol" aria-hidden="true">{{ seatSymbol(seat) }}</span>
+                  <span class="seat-number">{{ seat.number }}</span>
+                  <span class="seat-status">{{ seatStatusText(seat) }}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -400,6 +408,16 @@ async function onReserve(): Promise<void> {
 .seat-map {
   max-width: 900px;
   margin: 0 auto;
+  overflow-x: clip;
+}
+
+.map-column {
+  min-width: 0;
+}
+
+.seat-grid-scroll {
+  overflow-x: auto;
+  min-width: 0;
 }
 
 .event-header {
@@ -446,10 +464,18 @@ async function onReserve(): Promise<void> {
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 0.25rem;
+  width: max-content;
+  min-width: 100%;
+  flex-wrap: nowrap;
 }
 
 .row-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   min-width: 4rem;
+  padding-right: 0.5rem;
+  background: #fff;
   font-weight: 600;
 }
 
@@ -458,11 +484,13 @@ async function onReserve(): Promise<void> {
   flex-direction: column;
   align-items: center;
   min-width: 3rem;
+  min-height: 24px;
   padding: 0.25rem 0.5rem;
   border: 2px solid #444;
   border-radius: 4px;
   background: #fff;
   cursor: pointer;
+  flex: 0 0 auto;
 }
 
 .seat:disabled {
@@ -663,11 +691,16 @@ async function onReserve(): Promise<void> {
 
 @media (max-width: 480px) {
   .seat-map {
-    padding-bottom: 8rem;
+    padding-bottom: 12rem;
+  }
+
+  .seat,
+  .seat-row {
+    scroll-margin-bottom: 6rem;
   }
 
   .map-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .summary {
