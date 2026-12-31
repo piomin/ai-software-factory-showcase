@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
- * Cancelling one reservation (issue #219, req 1.4) follows the same rule as cancelling an event:
- * the customer first sees what the button does - release the held seats, and for a paid booking also
- * get the money back - and only then presses confirm. The dialog owns the call, so `cancelBooking`
- * never runs while the customer is still reading; a dismiss closes it without any request.
+ * Cancelling one reservation (issue #219, req 1.4, on the shared `BaseDialog` since 10.3 of #260)
+ * follows the same rule as cancelling an event: the customer first sees what the button does -
+ * release the held seats, and for a paid booking also get the money back - and only then presses
+ * confirm. The dialog owns the call, so `cancelBooking` never runs while the customer is still
+ * reading; a dismiss - the "Keep reservation" button, the dialog close button or Escape - closes
+ * it without any request, and the shared dialog adds the focus trap and focus return.
  *
  * The confirm button posts once and is disabled while the answer is outstanding. A rejected attempt
  * keeps the dialog open with the service's own Problem Details text so a 409 ("already cancelled or
@@ -13,6 +15,7 @@ import { computed, ref } from 'vue'
 
 import { ApiError, cancelBooking, type Booking } from '../api/bookings'
 import { formatPln } from '../utils/formatPrice'
+import BaseDialog from './ui/BaseDialog.vue'
 
 /** Shown for 5xx, unparseable bodies and network failures (N3). */
 const CANCEL_UNAVAILABLE = 'Cancelling is temporarily unavailable, please try again later'
@@ -61,15 +64,13 @@ function messageOf(reason: unknown): string {
 </script>
 
 <template>
-  <div class="cancel-booking-backdrop">
-    <section
-      class="cancel-booking-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cancel reservation"
-    >
-      <h2>Cancel reservation {{ booking.id }}</h2>
-
+  <BaseDialog
+    :open="true"
+    :title="`Cancel reservation ${booking.id}`"
+    close-label="Close without cancelling"
+    @close="emit('closed')"
+  >
+    <div class="cancel-booking-dialog">
       <p v-if="cancelled === null" class="summary cancel-summary">{{ summary }}</p>
 
       <p v-if="error !== null" class="error dialog-error" role="alert">{{ error }}</p>
@@ -85,27 +86,15 @@ function messageOf(reason: unknown): string {
           {{ cancelled === null ? 'Keep reservation' : 'Close' }}
         </button>
       </div>
-    </section>
-  </div>
+    </div>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.cancel-booking-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgb(0 0 0 / 40%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-}
-
 .cancel-booking-dialog {
-  width: 100%;
-  max-width: 32rem;
-  padding: 1rem;
-  background: #fff;
-  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .summary {

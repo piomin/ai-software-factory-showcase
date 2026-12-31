@@ -1,13 +1,17 @@
 <script setup lang="ts">
 /**
- * Organizer area (req 7.1/7.2/7.5): the events owned by the signed-in organizer, in the newest-first
- * order the event-service returns them - never re-sorted here. Rows carry the states the public
- * catalogue hides, so each status gets its own actions: a draft can be edited, published or deleted,
- * a published event edited or cancelled, a cancelled one only shows its reason and a finished one
- * has no actions at all. Publish and delete go through the typed API client and reload the list, so
- * the numbers shown are always the server's. Edit and cancel only emit - the form and dialog tasks
- * plug in their handlers, and until then their buttons stay disabled. Only a published event gets a
- * link to the door check-in screen (#256), because check-in is refused for every other state.
+ * Organizer area (req 7.1/7.2/7.5, redesigned for 10.1 of #260): the events owned by the signed-in
+ * organizer, in the newest-first order the event-service returns them - never re-sorted here - as a
+ * wide kit `DataTable`. Every row shows a generated `EventPoster` thumbnail, the start as readable
+ * text (#263 formatters, never a raw ISO string), a `StatusBadge` and a sold-vs-capacity bar built
+ * from `soldTickets`/`capacity`; a capacity of zero renders a 0 % bar instead of dividing by it.
+ * Rows carry the states the public catalogue hides, so each status keeps its own actions: a draft
+ * can be edited, published or deleted, a published event edited or cancelled, a cancelled one only
+ * shows its reason and a finished one has no actions at all. Publish and delete go through the typed
+ * API client and reload the list, so the numbers shown are always the server's. Edit and cancel
+ * only emit - the form and dialog plug in their handlers, and until then their buttons stay
+ * disabled. Only a published event gets a link to the door check-in screen (#256), because check-in
+ * is refused for every other state.
  *
  * The area is organizer-only: a signed-in customer never sees the list (7.5) and a `403` on the
  * organizer endpoint renders the same message instead of it.
@@ -23,9 +27,27 @@ import {
   type OwnedEvent,
 } from '../api/events'
 import { useAuth } from '../composables/useAuth'
+import { formatEventDate, formatTimeOfDay } from '../utils/format'
+import DataTable from './ui/DataTable.vue'
+import EventPoster from './ui/EventPoster.vue'
+import StatusBadge from './ui/StatusBadge.vue'
 
 const NO_ACCESS_MESSAGE = 'You do not have access to the organizer area.'
 const NO_REASON_MESSAGE = 'Cancelled without a reason'
+
+/** One row per owned event; the cells read the event back through `eventOf`. */
+const COLUMNS: Array<{ key: string; header: string; align?: 'start' | 'end' }> = [
+  { key: 'poster', header: '' },
+  { key: 'event', header: 'Event' },
+  { key: 'date', header: 'Date' },
+  { key: 'status', header: 'Status' },
+  { key: 'tickets', header: 'Tickets sold' },
+  { key: 'actions', header: 'Actions' },
+]
+
+interface DataTableRowLike {
+  [column: string]: unknown
+}
 
 const emit = defineEmits<{
   (e: 'edit', event: OwnedEvent): void
@@ -44,6 +66,7 @@ const busyEventId = ref<number | null>(null)
 
 const noAccess = computed(() => !isOrganizer.value || forbidden.value)
 const busy = computed(() => busyEventId.value !== null)
+const rows = computed(() => events.value.map((event) => ({ event })))
 
 async function load(): Promise<void> {
   loadError.value = null
@@ -110,6 +133,22 @@ function handled(prop: 'onEdit' | 'onCancel'): boolean {
   return vnodeProps?.[prop] !== undefined
 }
 
+function eventOf(row: DataTableRowLike): OwnedEvent {
+  return row.event as OwnedEvent
+}
+
+function dateOf(event: OwnedEvent): string {
+  return `${formatEventDate(event.startsAt.slice(0, 10))} · ${formatTimeOfDay(event.startsAt)}`
+}
+
+/** Filled share of the capacity bar; an event with no capacity is shown as an empty bar, never NaN. */
+function soldPercent(event: OwnedEvent): number {
+  if (event.capacity <= 0) {
+    return 0
+  }
+  return Math.min(100, Math.round((event.soldTickets / event.capacity) * 100))
+}
+
 function reasonOf(event: OwnedEvent): string {
   return event.cancelReason ?? NO_REASON_MESSAGE
 }
@@ -140,61 +179,102 @@ function messageOf(reason: unknown): string {
       <p v-else-if="loadError" class="error load-error" role="alert">{{ loadError }}</p>
       <p v-else-if="events.length === 0" class="empty">You have no events yet.</p>
 
-      <table v-else class="event-table">
-        <thead>
-          <tr>
-            <th>Event</th>
-            <th>Date</th>
-            <th>Status</th>
-            <th>Sold</th>
-            <th>Available</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="event in events" :key="event.id" class="event-row">
-            <td class="event-name">{{ event.name }}</td>
-            <td class="date">{{ event.startsAt }}</td>
-            <td class="status">{{ event.status }}</td>
-            <td class="sold">{{ event.soldTickets }}</td>
-            <td class="available">{{ event.availableTickets }}</td>
-            <td class="actions">
-              <template v-if="event.status === 'DRAFT'">
-                <button type="button" class="edit" :disabled="!handled('onEdit')" @click="onEditClick(event)">Edit</button>
-                <button type="button" class="publish" :disabled="busy" @click="onPublishClick(event)">Publish</button>
-                <button type="button" class="delete" :disabled="busy" @click="onDeleteClick(event)">Delete</button>
-              </template>
-              <template v-else-if="event.status === 'PUBLISHED'">
-                <button type="button" class="edit" :disabled="!handled('onEdit')" @click="onEditClick(event)">Edit</button>
-                <button type="button" class="cancel" :disabled="!handled('onCancel')" @click="onCancelClick(event)">Cancel</button>
-                <RouterLink class="check-in" :to="`/my-events/${event.id}/check-in`">Check-in</RouterLink>
-              </template>
-              <span v-else-if="event.status === 'CANCELLED'" class="cancel-reason">{{ reasonOf(event) }}</span>
-              <span v-else class="no-actions">No actions</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <DataTable v-else class="events-table" :columns="COLUMNS" :rows="rows" caption="Your events">
+        <template #cell-poster="{ row }">
+          <EventPoster
+            :event-id="String(eventOf(row).id)"
+            :name="eventOf(row).name"
+            size="thumbnail"
+          />
+        </template>
+
+        <template #cell-event="{ row }">
+          <span class="event-name">{{ eventOf(row).name }}</span>
+        </template>
+
+        <template #cell-date="{ row }">
+          <span class="date">{{ dateOf(eventOf(row)) }}</span>
+        </template>
+
+        <template #cell-status="{ row }">
+          <StatusBadge class="status" :status="eventOf(row).status" />
+        </template>
+
+        <template #cell-tickets="{ row }">
+          <div class="capacity-cell">
+            <div
+              class="capacity-bar"
+              role="img"
+              :aria-label="`${eventOf(row).soldTickets} of ${eventOf(row).capacity} tickets sold`"
+            >
+              <span class="capacity-bar-fill" :style="{ width: `${soldPercent(eventOf(row))}%` }" />
+            </div>
+            <p class="capacity-text">
+              <span class="sold">{{ eventOf(row).soldTickets }}</span>
+              of
+              <span class="capacity">{{ eventOf(row).capacity }}</span>
+              sold ·
+              <span class="available">{{ eventOf(row).availableTickets }}</span>
+              available
+            </p>
+          </div>
+        </template>
+
+        <template #cell-actions="{ row }">
+          <div class="actions">
+            <template v-if="eventOf(row).status === 'DRAFT'">
+              <button type="button" class="edit" :disabled="!handled('onEdit')" @click="onEditClick(eventOf(row))">Edit</button>
+              <button type="button" class="publish" :disabled="busy" @click="onPublishClick(eventOf(row))">Publish</button>
+              <button type="button" class="delete" :disabled="busy" @click="onDeleteClick(eventOf(row))">Delete</button>
+            </template>
+            <template v-else-if="eventOf(row).status === 'PUBLISHED'">
+              <button type="button" class="edit" :disabled="!handled('onEdit')" @click="onEditClick(eventOf(row))">Edit</button>
+              <button type="button" class="cancel" :disabled="!handled('onCancel')" @click="onCancelClick(eventOf(row))">Cancel</button>
+              <RouterLink class="check-in" :to="`/my-events/${eventOf(row).id}/check-in`">Check-in</RouterLink>
+            </template>
+            <span v-else-if="eventOf(row).status === 'CANCELLED'" class="cancel-reason">{{ reasonOf(eventOf(row)) }}</span>
+            <span v-else class="no-actions">No actions</span>
+          </div>
+        </template>
+      </DataTable>
     </template>
   </section>
 </template>
 
 <style scoped>
 .my-events {
-  max-width: 720px;
   margin: 0 auto;
+  max-width: 72rem;
 }
 
-.event-table {
+.events-table {
   width: 100%;
-  border-collapse: collapse;
 }
 
-.event-table th,
-.event-table td {
-  text-align: left;
-  padding: 0.5rem;
-  border-bottom: 1px solid #ddd;
+.capacity-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 8rem;
+}
+
+.capacity-bar {
+  background-color: #ddd;
+  border-radius: 4px;
+  height: 0.5rem;
+  overflow: hidden;
+}
+
+.capacity-bar-fill {
+  background-color: #1b7f3a;
+  display: block;
+  height: 100%;
+}
+
+.capacity-text {
+  font-size: 0.8125rem;
+  margin: 0;
+  white-space: nowrap;
 }
 
 .actions button + button {
@@ -210,9 +290,9 @@ function messageOf(reason: unknown): string {
 }
 
 .no-access {
-  padding: 1rem;
   border: 1px solid #ddd;
   border-radius: 4px;
+  padding: 1rem;
 }
 
 .error {

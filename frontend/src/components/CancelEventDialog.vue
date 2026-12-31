@@ -1,14 +1,18 @@
 <script setup lang="ts">
 /**
- * Cancelling an event (req 5.1/5.5): the organizer has to give a reason and see what the action does
- * before pressing confirm - how many reservations are cancelled and how much money goes back - so the
- * numbers come straight from the event the API returned: `soldTickets` are the paid reservations and
+ * Cancelling an event (req 5.1/5.5, on the shared `BaseDialog` since 10.3 of #260): the organizer
+ * has to give a reason and see what the action does before pressing confirm - how many
+ * reservations are cancelled and how much money goes back - so the numbers come straight from the
+ * event the API returned: `soldTickets` are the paid reservations and
  * `capacity - availableTickets - soldTickets` the ones still held by a cart.
  *
+ * The shared dialog adds the focus trap, Escape as a safe exit and focus return; its close button
+ * keeps the event just like the explicit "Keep event" button does.
+ *
  * A reason is required locally, so an empty one never reaches the service. The confirm button calls
- * `cancelEvent` once; when the answer says the refunds are not settled yet (202 / `refundsPending`) the
- * event is cancelled already, so the dialog says the refunds are still in progress and keeps the button
- * as a retry (N3) instead of pretending the money moved.
+ * `cancelEvent` once; when the answer says the refunds are not settled yet (202 / `refundsPending`)
+ * the event is cancelled already, so the dialog says the refunds are still in progress and keeps
+ * the button as a retry (N3) instead of pretending the money moved.
  */
 import { computed, ref } from 'vue'
 
@@ -19,6 +23,8 @@ import {
   type EventCancellation,
 } from '../api/events'
 import { formatPln } from '../utils/formatPrice'
+import BaseDialog from './ui/BaseDialog.vue'
+import FormField from './ui/FormField.vue'
 
 /** The part of an event the summary needs; satisfied by both `ManagedEvent` and `OwnedEvent`. */
 interface CancellableEvent {
@@ -90,10 +96,13 @@ function messageOf(reasonOfFailure: unknown): string {
 </script>
 
 <template>
-  <div class="cancel-dialog-backdrop">
-    <section class="cancel-dialog" role="dialog" aria-modal="true" :aria-label="`Cancel ${event.name}`">
-      <h2>Cancel {{ event.name }}</h2>
-
+  <BaseDialog
+    :open="true"
+    :title="`Cancel ${event.name}`"
+    close-label="Close without cancelling"
+    @close="emit('closed')"
+  >
+    <div class="cancel-dialog">
       <p class="summary reservation-summary">{{ summary }}</p>
 
       <p v-if="error !== null" class="error dialog-error" role="alert">{{ error }}</p>
@@ -103,11 +112,16 @@ function messageOf(reasonOfFailure: unknown): string {
       </p>
 
       <template v-if="cancellation === null || refundsPending">
-        <div class="field">
-          <label for="cancel-reason">Reason</label>
-          <textarea id="cancel-reason" v-model="reason" name="reason" rows="3" />
-          <p v-if="shownReasonError !== null" class="error reason-error">{{ shownReasonError }}</p>
-        </div>
+        <FormField id="cancel-reason" label="Reason" :error="shownReasonError" required>
+          <textarea
+            id="cancel-reason"
+            v-model="reason"
+            name="reason"
+            rows="3"
+            :aria-invalid="shownReasonError !== null ? 'true' : undefined"
+            :aria-describedby="shownReasonError !== null ? 'cancel-reason-error' : undefined"
+          />
+        </FormField>
         <div class="dialog-actions">
           <button type="button" class="confirm" :disabled="pending" @click="onConfirm">
             {{ refundsPending ? 'Retry cancellation' : 'Cancel event' }}
@@ -116,38 +130,26 @@ function messageOf(reasonOfFailure: unknown): string {
         </div>
       </template>
       <button v-else type="button" class="dismiss close" @click="emit('closed')">Close</button>
-    </section>
-  </div>
+    </div>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.cancel-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgb(0 0 0 / 40%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-}
-
 .cancel-dialog {
-  width: 100%;
-  max-width: 32rem;
-  padding: 1rem;
-  background: #fff;
-  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .summary {
   font-weight: 600;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.75rem;
+.cancel-dialog textarea {
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+  padding: 0.5rem;
 }
 
 .error {

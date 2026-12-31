@@ -112,8 +112,17 @@ async function signInAtDetails(): Promise<void> {
   await router.replace('/my-reservations/42')
 }
 
+const hosts: HTMLDivElement[] = []
+
 function mountDetails(): VueWrapper {
-  const wrapper = mount(BookingDetails, { global: { plugins: [router] } })
+  // The cancel dialog is a teleported modal whose keyboard handling lives on `document`.
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  hosts.push(host)
+  const wrapper = mount(BookingDetails, {
+    attachTo: host,
+    global: { plugins: [router], stubs: { teleport: true } },
+  })
   mounted.push(wrapper)
   return wrapper
 }
@@ -155,6 +164,9 @@ describe('BookingDetails', () => {
   afterEach(() => {
     for (const wrapper of mounted.splice(0)) {
       wrapper.unmount()
+    }
+    for (const host of hosts.splice(0)) {
+      host.remove()
     }
     vi.useRealTimers()
     vi.unstubAllEnvs()
@@ -801,7 +813,8 @@ describe('BookingDetails', () => {
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     await wrapper.get('button.cancel-booking').trigger('click')
 
-    expect(wrapper.get('.cancel-booking-dialog').attributes('role')).toBe('dialog')
+    expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(true)
+    expect(wrapper.get('[role="dialog"]').attributes('aria-modal')).toBe('true')
     expect(wrapper.get('.cancel-summary').text()).toContain(formatPln(paidBooking.amount))
     expect(postedBodies(CANCEL_PATH)).toHaveLength(0)
 
