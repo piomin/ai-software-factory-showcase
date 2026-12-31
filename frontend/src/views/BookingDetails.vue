@@ -14,7 +14,16 @@
  *
  * The screen is drawn as a paper ticket (req 7.2 of #260): a `TicketStub` with an `EventPoster`
  * thumbnail, dates and status only through the shared #263 formatters, and a countdown that is
- * prominent on the coupon and switches to an emphasised style once under two minutes are left.
+ * emphasised once under two minutes are left.
+ *
+ * The payment page answers in one of three voices (req 6.2/6.4/6.5 of #261, issue #318). While a
+ * window is open the first thing in the content is the call to action - "Reserved for you. Pay
+ * within mm:ss to keep your seats." - with the amount and the card form right under it, so nothing
+ * has to be hunted for; the ticking number itself is never a live region and only the two-minute
+ * and expired transitions are announced (N3). Once the window has run out - on the client or as the
+ * server's own `EXPIRED` answer - the card form is gone and the way back is the seat map of the
+ * same event. An accepted payment moves the confirmation and the tickets link to the top of the
+ * content and scrolls that block into view.
  *
  * The card form is laid out as one (req 7.3 of #260, issue #297): the card number groups into
  * 4-4-4-4 blocks while typing but only as a display format - `card.cardNumber` keeps the plain
@@ -24,7 +33,7 @@
  * PAID stamp presses in over `--motion-payment-success` (1.5s max, instant under
  * `prefers-reduced-motion`), and the way to the tickets page is one obvious link away (req 7.5).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import {
@@ -55,6 +64,8 @@ const NOT_FOUND_MESSAGE = 'We couldn\'t find that reservation'
 const DETAILS_UNAVAILABLE = 'Reservation details are temporarily unavailable, please try again later'
 const DECLINED_MESSAGE = 'The card was declined, please try another card'
 const EXPIRED_MESSAGE = 'Payment window expired'
+/** The only payment-window changes worth interrupting a screen reader for (N3). */
+const URGENT_ANNOUNCEMENT = 'Under two minutes left to pay'
 const COUNTDOWN_TICK_MS = 1000
 /** Below this much time left the countdown switches to its emphasised style (req 7.2). */
 const URGENT_WINDOW_MS = 2 * 60 * 1000
@@ -74,6 +85,8 @@ const paymentError = ref<string | null>(null)
 const acceptedCard = ref<string | null>(null)
 /** True from the instant this screen saw an accepted payment - drives the ticket-stamp moment. */
 const paymentCelebrated = ref(false)
+/** The success block at the top of the content; scrolled into view and focused once paid. */
+const successBlock = ref<HTMLElement | null>(null)
 const cancelling = ref(false)
 const nowEpochMs = ref(Date.now())
 
@@ -92,16 +105,29 @@ const expiryEpochMs = computed<number | null>(() =>
 )
 
 /**
- * Countdown of the payment window, `null` when there is nothing to count down. A window that ran
- * out is still the service's decision: the card form stays and the payment endpoint answers 409.
+ * Countdown of the payment window as `mm:ss`, `null` when there is nothing to count down - either
+ * nothing payable or an expiry the UTC reader refuses. Reaching zero is not part of this value:
+ * that is when {@link expired} takes the screen over.
  */
-const countdown = computed<string | null>(() => {
+const countdownText = computed<string | null>(() => {
   const expiry = expiryEpochMs.value
   if (expiry === null) {
     return null
   }
   const left = remainingMs(expiry, nowEpochMs.value)
-  return left <= 0 ? EXPIRED_MESSAGE : `${formatCountdown(left)} left`
+  return left <= 0 ? null : formatCountdown(left)
+})
+
+/**
+ * The payment window is over: either the service already answered `EXPIRED`, or the client watched
+ * its own countdown reach zero. Both hide the card form - a payment that late would only be a 409.
+ */
+const expired = computed(() => {
+  if (booking.value?.status === 'EXPIRED') {
+    return true
+  }
+  const expiry = expiryEpochMs.value
+  return expiry !== null && remainingMs(expiry, nowEpochMs.value) <= 0
 })
 
 /** True while a live payment window is down to its last two minutes (req 7.2). */
@@ -112,6 +138,21 @@ const countdownUrgent = computed(() => {
   }
   const left = remainingMs(expiry, nowEpochMs.value)
   return left > 0 && left <= URGENT_WINDOW_MS
+})
+
+/**
+ * What the polite live region says (N3): deliberately not the ticking countdown, which would
+ * interrupt a screen reader every second, but only the two steps a customer can still act on.
+ * Cleared the moment the payment is accepted, so a stale warning never stays on screen.
+ */
+const paymentAnnouncement = computed(() => {
+  if (paymentCelebrated.value || !payable.value) {
+    return ''
+  }
+  if (expired.value) {
+    return EXPIRED_MESSAGE
+  }
+  return countdownUrgent.value ? URGENT_ANNOUNCEMENT : ''
 })
 
 /**
@@ -254,6 +295,23 @@ async function onPay(): Promise<void> {
   } finally {
     paying.value = false
   }
+  if (paymentCelebrated.value) {
+    await revealSuccess()
+  }
+}
+
+/**
+ * Brings the confirmation to the top of the screen and gives it the focus (req 6.5): after pressing
+ * pay the customer should not have to hunt for the answer or for the way to the tickets.
+ */
+async function revealSuccess(): Promise<void> {
+  await nextTick()
+  const element = successBlock.value
+  if (element === null) {
+    return
+  }
+  element.scrollIntoView({ block: 'start' })
+  element.focus()
 }
 
 /** Shows the accepted payment at once, so the screen never claims the card is still due. */
@@ -307,6 +365,32 @@ function onCancelled(cancelled: Booking): void {
     <p v-else-if="errorMessage" class="error load-error" role="alert">{{ errorMessage }}</p>
 
     <template v-else-if="booking">
+      <div v-if="paymentCelebrated" ref="successBlock" class="payment-success" tabindex="-1">
+        <Alert variant="success" class="payment-confirmed">
+          Payment accepted, card ending {{ acceptedCard }}.
+        </Alert>
+        <RouterLink class="my-tickets-link" :to="`/my-reservations/${booking.id}/tickets`">
+          My tickets
+        </RouterLink>
+      </div>
+
+      <div v-else-if="expired" class="payment-expired">
+        <p class="expired-message">{{ EXPIRED_MESSAGE }}</p>
+        <RouterLink class="reseat-link" :to="`/events/${booking.eventId}/seats`">
+          Choose seats again
+        </RouterLink>
+      </div>
+
+      <p v-else-if="countdownText !== null" class="payment-headline">
+        Reserved for you. Pay within <span
+          class="payment-countdown"
+          :class="{ 'is-urgent': countdownUrgent }"
+          aria-live="off"
+        >{{ countdownText }}</span> to keep your seats.
+      </p>
+
+      <p class="payment-announcement visually-hidden" role="status">{{ paymentAnnouncement }}</p>
+
       <TicketStub
         orientation="horizontal"
         class="reservation-ticket"
@@ -338,14 +422,7 @@ function onCancelled(cancelled: Booking): void {
               <dd class="booking-tickets">{{ booking.tickets }}</dd>
             </template>
             <dt>Pay by</dt>
-            <dd class="booking-expires">
-              <span
-                v-if="countdown !== null"
-                class="booking-countdown"
-                :class="{ 'is-urgent': countdownUrgent }"
-              >{{ countdown }}</span>
-              <span v-else>{{ formatExpiry(booking.expiresAt) }}</span>
-            </dd>
+            <dd class="booking-expires">{{ formatExpiry(booking.expiresAt) }}</dd>
           </dl>
 
           <span v-if="paymentCelebrated" class="paid-stamp" aria-hidden="true">
@@ -363,11 +440,7 @@ function onCancelled(cancelled: Booking): void {
         </template>
       </TicketStub>
 
-      <Alert v-if="acceptedCard !== null" variant="success" class="payment-confirmed">
-        Payment accepted, card ending {{ acceptedCard }}.
-      </Alert>
-
-      <form v-if="payable" class="payment-form" @submit.prevent="onPay">
+      <form v-if="payable && !expired" class="payment-form" @submit.prevent="onPay">
         <h3>Pay {{ formatPln(booking.amount) }}</h3>
 
         <Alert v-if="paymentError !== null" variant="danger" class="payment-error">
@@ -439,7 +512,7 @@ function onCancelled(cancelled: Booking): void {
       />
 
       <RouterLink
-        v-if="booking.status === 'CONFIRMED'"
+        v-if="booking.status === 'CONFIRMED' && !paymentCelebrated"
         class="my-tickets-link"
         :to="`/my-reservations/${booking.id}/tickets`"
       >
@@ -491,18 +564,67 @@ function onCancelled(cancelled: Booking): void {
   gap: var(--space-s);
 }
 
-/* The countdown is the one number on the ticket that runs out (req 7.2). */
-.booking-countdown {
-  font-size: 1.25rem;
-  font-variant-numeric: tabular-nums;
+/* The countdown is the one number that runs out (req 7.2): it lives in the call to action, which
+   is the first thing in the content while a payment window is open (req 6.2). */
+.payment-headline {
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
   font-weight: 700;
+  margin: 0 0 var(--space-m);
 }
 
-.booking-countdown.is-urgent {
+.payment-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-countdown.is-urgent {
   border: 2px solid var(--color-background);
   border-radius: var(--radius-s);
   padding: var(--space-3xs) var(--space-xs);
   text-decoration: underline;
+}
+
+/* Only the two-step summary is a live region, never the ticking number (N3). */
+.payment-announcement {
+  margin: 0;
+}
+
+.visually-hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* The window ran out (req 6.4): no form to fail with, just the way back to the seat map. */
+.payment-expired {
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-s);
+  margin-bottom: var(--space-m);
+  padding: var(--space-s);
+}
+
+.expired-message {
+  color: var(--color-danger);
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0 0 var(--space-s);
+}
+
+/* The confirmation is the top of the content and takes the focus there (req 6.5). */
+.payment-success {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  margin-bottom: var(--space-m);
+}
+
+.payment-success:focus-visible {
+  outline: 3px solid var(--color-text);
+  outline-offset: 2px;
 }
 
 .stub-caption {
@@ -636,8 +758,10 @@ function onCancelled(cancelled: Booking): void {
   }
 }
 
-/* The way to the tickets (req 7.5): a clear call-to-action, not a stray text link. */
-.my-tickets-link {
+/* The way to the tickets, and the way back to the seats (req 7.5, 6.4): a clear call-to-action,
+   not a stray text link. */
+.my-tickets-link,
+.reseat-link {
   background-color: var(--color-accent);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-s);
@@ -650,11 +774,18 @@ function onCancelled(cancelled: Booking): void {
   text-decoration: none;
 }
 
-.my-tickets-link:hover {
+.payment-success .my-tickets-link {
+  align-self: flex-start;
+  margin-bottom: 0;
+}
+
+.my-tickets-link:hover,
+.reseat-link:hover {
   filter: brightness(1.12);
 }
 
-.my-tickets-link:focus-visible {
+.my-tickets-link:focus-visible,
+.reseat-link:focus-visible {
   outline: 3px solid var(--color-text);
   outline-offset: 2px;
 }

@@ -159,6 +159,12 @@ function freezeAt(instant: string, zone: string): void {
 
 const normalize = (text: string) => text.replace(/\u00A0/g, ' ')
 
+/** Collapses the line breaks of a multi-node element so a sentence can be compared as a whole. */
+const collapse = (text: string) => text.replace(/\s+/gu, ' ').trim()
+
+/** jsdom implements no scrolling at all, so the success scroll is watched through a stub. */
+const scrolledIntoView = vi.fn()
+
 describe('BookingDetails', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
@@ -166,6 +172,8 @@ describe('BookingDetails', () => {
     vi.unstubAllEnvs()
     sessionStorage.clear()
     resetAuth()
+    scrolledIntoView.mockReset()
+    Element.prototype.scrollIntoView = scrolledIntoView
     await router.replace('/')
   })
 
@@ -176,6 +184,7 @@ describe('BookingDetails', () => {
     for (const host of hosts.splice(0)) {
       host.remove()
     }
+    delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView
     vi.useRealTimers()
     vi.unstubAllEnvs()
   })
@@ -196,7 +205,10 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.booking-tickets').text()).toBe('3')
     expect(wrapper.get('.booking-status').text()).toBe('Awaiting payment')
     expect(normalize(wrapper.get('.booking-amount').text())).toBe('389,97 zł')
-    expect(wrapper.get('.booking-countdown').text()).toBe('05:00 left')
+    expect(collapse(wrapper.get('.payment-headline').text())).toBe(
+      'Reserved for you. Pay within 05:00 to keep your seats.',
+    )
+    expect(wrapper.get('.booking-expires').text()).toBe('Sun, 20 July 2025 · 10:15')
   })
 
   it('draws the reservation on a paper ticket with a poster thumbnail (req 7.2)', async () => {
@@ -227,8 +239,8 @@ describe('BookingDetails', () => {
     const wrapper = mountDetails()
     await flushPromises()
 
-    const countdown = wrapper.get('.booking-countdown')
-    expect(countdown.text()).toBe('01:30 left')
+    const countdown = wrapper.get('.payment-countdown')
+    expect(countdown.text()).toBe('01:30')
     expect(countdown.classes()).toContain('is-urgent')
   })
 
@@ -243,11 +255,11 @@ describe('BookingDetails', () => {
     const wrapper = mountDetails()
     await flushPromises()
 
-    expect(wrapper.get('.booking-countdown').text()).toBe('05:00 left')
-    expect(wrapper.get('.booking-countdown').classes()).not.toContain('is-urgent')
+    expect(wrapper.get('.payment-countdown').text()).toBe('05:00')
+    expect(wrapper.get('.payment-countdown').classes()).not.toContain('is-urgent')
   })
 
-  it('drops the emphasis once the window has expired', async () => {
+  it('hands the screen to the expired state when the countdown reaches zero (req 6.4)', async () => {
     await signInAtDetails()
     freezeAt('2025-07-20T10:14:00', 'Europe/Warsaw')
     mockEndpoints({
@@ -258,12 +270,58 @@ describe('BookingDetails', () => {
     const wrapper = mountDetails()
     await flushPromises()
 
-    expect(wrapper.get('.booking-countdown').classes()).toContain('is-urgent')
+    expect(wrapper.get('.payment-countdown').classes()).toContain('is-urgent')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+    expect(wrapper.find('.reseat-link').exists()).toBe(false)
 
     await vi.advanceTimersByTimeAsync(60_000)
 
-    expect(wrapper.get('.booking-countdown').text()).toBe('Payment window expired')
-    expect(wrapper.get('.booking-countdown').classes()).not.toContain('is-urgent')
+    expect(wrapper.find('.payment-headline').exists()).toBe(false)
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.get('.expired-message').text()).toBe('Payment window expired')
+    expect(wrapper.get('.reseat-link').attributes('href')).toBe('/events/7/seats')
+    expect(wrapper.get('.payment-announcement').text()).toBe('Payment window expired')
+  })
+
+  it('leads with the countdown and keeps the amount and the form at hand (req 6.2)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:14:30', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    const headline = wrapper.get('.payment-headline')
+    expect(collapse(headline.text())).toBe('Reserved for you. Pay within 00:30 to keep your seats.')
+    expect(normalize(wrapper.get('.booking-amount').text())).toBe('389,97 zł')
+    expect(wrapper.find('form.payment-form').exists()).toBe(true)
+  })
+
+  it('announces only the last two minutes and the expiry, never every tick (N3)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.payment-announcement').text()).toBe('')
+    expect(wrapper.get('.payment-countdown').attributes('aria-live')).toBe('off')
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    expect(wrapper.get('.payment-announcement').text()).toBe('Under two minutes left to pay')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(wrapper.get('.payment-announcement').text()).toBe('Under two minutes left to pay')
+
+    await vi.advanceTimersByTimeAsync(60_001)
+    expect(wrapper.get('.payment-announcement').text()).toBe('Payment window expired')
   })
 
   it('shows every booked seat as sector, row and number', async () => {
@@ -434,12 +492,33 @@ describe('BookingDetails', () => {
 
     // The window closes at 10:15:00 UTC; the frozen instant is already 2025-07-21 locally there,
     // so reading the timestamp in the local zone would claim "expired" instead of 40 seconds left.
-    expect(wrapper.get('.booking-countdown').text()).toBe('00:40 left')
+    expect(wrapper.get('.payment-countdown').text()).toBe('00:40')
 
     await vi.advanceTimersByTimeAsync(40_000)
 
-    expect(wrapper.get('.booking-countdown').text()).toBe('Payment window expired')
+    expect(wrapper.find('.payment-countdown').exists()).toBe(false)
+    expect(wrapper.get('.expired-message').text()).toBe('Payment window expired')
   })
+
+  it.each([['null', null], ['unparseable', 'sometime tomorrow']])(
+    'renders the booking without a countdown when the expiry is %s',
+    async (_case, expiresAt) => {
+      await signInAtDetails()
+      mockEndpoints({
+        [`GET ${BOOKING_PATH}`]: { status: 200, body: { ...booking, expiresAt } },
+        [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      })
+
+      const wrapper = mountDetails()
+      await flushPromises()
+
+      expect(wrapper.get('.booking-id').text()).toBe('42')
+      expect(wrapper.find('.payment-headline').exists()).toBe(false)
+      expect(wrapper.find('.payment-countdown').exists()).toBe(false)
+      expect(wrapper.find('.payment-expired').exists()).toBe(false)
+      expect(wrapper.find('form.payment-form').exists()).toBe(true)
+    },
+  )
 
   it('falls back to the raw expiry when the payment window cannot be read', async () => {
     await signInAtDetails()
@@ -451,12 +530,13 @@ describe('BookingDetails', () => {
     const wrapper = mountDetails()
     await flushPromises()
 
-    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.find('.payment-countdown').exists()).toBe(false)
     expect(wrapper.get('.booking-expires').text()).toBe('sometime tomorrow')
   })
 
   it('pays with the card form and shows the reservation as CONFIRMED', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -475,11 +555,12 @@ describe('BookingDetails', () => {
     expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
     expect(wrapper.get('.payment-confirmed').text()).toContain('card ending 1111')
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
-    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.find('.payment-countdown').exists()).toBe(false)
   })
 
   it('keeps the reservation on screen as CONFIRMED when the re-read after paying fails', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -505,6 +586,7 @@ describe('BookingDetails', () => {
 
   it('ignores a stale pending answer after an accepted payment instead of offering the form again', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -521,12 +603,13 @@ describe('BookingDetails', () => {
 
     expect(wrapper.get('.booking-status').text()).toBe('Confirmed')
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
-    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.find('.payment-countdown').exists()).toBe(false)
     expect(postedBodies(PAY_PATH)).toHaveLength(1)
   })
 
   it('posts once when pay is pressed while the answer is outstanding', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     const gate: { release: ((response: Response) => void) | null } = { release: null }
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
@@ -563,6 +646,7 @@ describe('BookingDetails', () => {
 
   it('shows the service problem text when the window closed in the meantime (409)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -584,6 +668,7 @@ describe('BookingDetails', () => {
 
   it('shows the decline reason, keeps the form and pays on the next attempt', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -615,6 +700,7 @@ describe('BookingDetails', () => {
 
   it('refuses an empty card form without asking the service', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -632,6 +718,7 @@ describe('BookingDetails', () => {
 
   it('reports the availability message when the payment service is unreachable', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -652,6 +739,7 @@ describe('BookingDetails', () => {
 
   it('groups the card number into 4-4-4-4 blocks while typing (req 7.3)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -673,6 +761,7 @@ describe('BookingDetails', () => {
 
   it('regroups a pasted number that already carries dashes and spaces (req 7.3)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -689,6 +778,7 @@ describe('BookingDetails', () => {
 
   it('submits the card number as plain digits - same payload as before the grouping existed (req 7.3, N2)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -709,6 +799,7 @@ describe('BookingDetails', () => {
 
   it('lays the card form out with expiry and CVV side by side and the CVV masked (req 7.3)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -727,6 +818,7 @@ describe('BookingDetails', () => {
 
   it('keeps every typed value and shows the decline reason as an inline alert above the fields (req 7.4)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -750,6 +842,7 @@ describe('BookingDetails', () => {
 
   it('stamps the ticket and links to the tickets page on an accepted payment (req 7.5)', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: [
         { status: 200, body: booking },
@@ -770,6 +863,55 @@ describe('BookingDetails', () => {
     expect(stamp.attributes('aria-hidden')).toBe('true')
     expect(wrapper.get('.payment-confirmed').attributes('role')).toBe('status')
     expect(wrapper.get('.my-tickets-link').attributes('href')).toBe('/my-reservations/42/tickets')
+  })
+
+  it('moves the confirmation and the tickets link to the top of the content on an accepted payment (req 6.5)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    const success = wrapper.get('.payment-success')
+    const rendered = wrapper.html()
+    expect(rendered.indexOf('class="payment-success"')).toBeLessThan(
+      rendered.indexOf('reservation-ticket'),
+    )
+    expect(success.find('.payment-confirmed').exists()).toBe(true)
+    expect(success.get('.my-tickets-link').attributes('href')).toBe('/my-reservations/42/tickets')
+    expect(wrapper.findAll('.my-tickets-link')).toHaveLength(1)
+    expect(success.attributes('tabindex')).toBe('-1')
+  })
+
+  it('scrolls the confirmation into view and focuses it after paying (req 6.5)', async () => {
+    await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        { status: 200, body: booking },
+        { status: 200, body: paidBooking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${PAY_PATH}`]: { status: 200, body: accepted },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    await payWith(wrapper, GOOD_CARD)
+
+    expect(scrolledIntoView).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(wrapper.get('.payment-success').element)
   })
 
   it('shows a pre-confirmed reservation as a finished ticket without the stamping moment', async () => {
@@ -835,6 +977,7 @@ describe('BookingDetails', () => {
 
   it('leaves the reservation untouched when the confirmation is dismissed', async () => {
     await signInAtDetails()
+    freezeAt('2025-07-20T10:10:00', 'Europe/Warsaw')
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: { status: 200, body: booking },
       [`GET ${EVENT_PATH}`]: { status: 200, body: event },
@@ -867,7 +1010,7 @@ describe('BookingDetails', () => {
     const wrapper = mountDetails()
     await flushPromises()
 
-    expect(wrapper.get('.booking-countdown').text()).toBe('01:00 left')
+    expect(wrapper.get('.payment-countdown').text()).toBe('01:00')
 
     await wrapper.get('button.cancel-booking').trigger('click')
     await wrapper.get('.cancel-booking-dialog button.confirm').trigger('click')
@@ -875,14 +1018,14 @@ describe('BookingDetails', () => {
 
     expect(postedBodies(CANCEL_PATH)).toHaveLength(1)
     expect(wrapper.get('.booking-status').text()).toBe('Cancelled')
-    expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+    expect(wrapper.find('.payment-countdown').exists()).toBe(false)
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
   })
 
-  it.each([['CANCELLED', cancelledBooking], ['EXPIRED', expiredBooking]] as const)(
+  it.each([['CANCELLED', cancelledBooking, false], ['EXPIRED', expiredBooking, true]] as const)(
     'offers neither a card form nor a cancel button for a %s reservation and shows the expiry in words',
-    async (_status, stored) => {
+    async (_status, stored, seatMapOffered) => {
       await signInAtDetails()
       mockEndpoints({
         [`GET ${BOOKING_PATH}`]: { status: 200, body: stored },
@@ -894,8 +1037,26 @@ describe('BookingDetails', () => {
 
       expect(wrapper.find('form.payment-form').exists()).toBe(false)
       expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
-      expect(wrapper.find('.booking-countdown').exists()).toBe(false)
+      expect(wrapper.find('.payment-countdown').exists()).toBe(false)
+      expect(wrapper.find('.payment-headline').exists()).toBe(false)
       expect(wrapper.get('.booking-expires').text()).toBe('Sun, 20 July 2025 · 10:15')
+      expect(wrapper.find('.reseat-link').exists()).toBe(seatMapOffered)
     },
   )
+
+  it('sends a reservation the server already expired back to the seat map of that event', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: { status: 200, body: expiredBooking },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.expired-message').text()).toBe('Payment window expired')
+    expect(wrapper.get('.reseat-link').attributes('href')).toBe('/events/7/seats')
+    expect(wrapper.find('form.payment-form').exists()).toBe(false)
+    expect(wrapper.find('.payment-headline').exists()).toBe(false)
+  })
 })
