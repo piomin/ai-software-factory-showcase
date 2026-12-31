@@ -14,5 +14,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Process real CSS (instead of stubbing it) so the print layout can be imported with `?raw`
+    // and asserted as text in print.test.ts.
+    css: true,
   },
 })

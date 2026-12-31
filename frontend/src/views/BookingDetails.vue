@@ -352,6 +352,14 @@ function onCancelled(cancelled: Booking): void {
         @closed="cancelling = false"
       />
 
+      <RouterLink
+        v-if="booking.status === 'CONFIRMED'"
+        class="my-tickets-link"
+        :to="`/my-reservations/${booking.id}/tickets`"
+      >
+        My tickets
+      </RouterLink>
+
       <RouterLink class="back-link" to="/my-reservations">Back to my reservations</RouterLink>
     </template>
   </section>

@@ -1,0 +1,24 @@
+/*
+ * Print layout for the My Tickets screen (req 4.3 of #214): one ticket per page and nothing but
+ * the tickets on paper - the app header/nav, the print control and the back link are removed.
+ * Imported by MyTicketsView so it only ever applies while a ticket screen is in play; kept global
+ * (not scoped) because it has to reach the header rendered outside this view.
+ */
+@media print {
+  .app-header,
+  .account,
+  .print-button,
+  .back-link {
+    display: none;
+  }
+
+  .ticket-card {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .ticket-card:last-of-type {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

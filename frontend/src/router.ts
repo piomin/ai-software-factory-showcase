@@ -8,6 +8,7 @@ import ProfileView from './views/ProfileView.vue'
 import MyReservationsView from './views/MyReservationsView.vue'
 import MyEventsView from './views/MyEventsView.vue'
 import BookingDetails from './views/BookingDetails.vue'
+import MyTicketsView from './views/MyTicketsView.vue'
 import BookingView from './views/BookingView.vue'
 import BookEventView from './views/BookEvent.vue'
 import SeatMap from './components/SeatMap.vue'
@@ -27,6 +28,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/my-reservations', name: 'my-reservations', component: MyReservationsView, meta: { requiresAuth: true } },
   { path: '/my-events', name: 'my-events', component: MyEventsView, meta: { requiresAuth: true } },
   { path: '/my-reservations/:id', name: 'booking-details', component: BookingDetails, meta: { requiresAuth: true } },
+  { path: '/my-reservations/:id/tickets', name: 'my-tickets', component: MyTicketsView, meta: { requiresAuth: true } },
   { path: '/bookings/:id', name: 'booking', component: BookingView, meta: { requiresAuth: true } },
   { path: '/book/:eventId', name: 'book', component: BookEventView, meta: { requiresAuth: true } },
   { path: '/events/:eventId/seats', name: 'seat-map', component: SeatMap, meta: { requiresAuth: true } },
