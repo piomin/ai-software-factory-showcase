@@ -45,3 +45,13 @@ manifests:
     - k8s/manifests.yaml
 deploy:
   kubectl: {}
+profiles:
+  # Deploys images built in the cluster by openshift/build.sh, see README.
+  - name: openshift
+    patches:
+      - op: remove
+        path: /manifests/rawYaml
+    manifests:
+      kustomize:
+        paths:
+          - openshift
