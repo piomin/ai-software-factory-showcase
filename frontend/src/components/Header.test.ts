@@ -119,6 +119,99 @@ describe('Header', () => {
     expect(wrapper.get('a.my-reservations').attributes('href')).toBe('/my-reservations')
   })
 
+  it('marks the current route in the navigation and no other link', async () => {
+    signInAs('CUSTOMER')
+    await router.replace('/my-reservations')
+
+    const wrapper = mountHeader()
+
+    const current = wrapper.get('a.my-reservations')
+    expect(current.attributes('aria-current')).toBe('page')
+    expect(current.classes()).toContain('is-current')
+    const events = wrapper.get('a.nav-events')
+    expect(events.attributes('aria-current')).toBeUndefined()
+    expect(events.classes()).not.toContain('is-current')
+  })
+
+  it('marks the events link on the home screen', () => {
+    const wrapper = mountHeader()
+
+    expect(wrapper.get('a.nav-events').attributes('aria-current')).toBe('page')
+  })
+
+  it('marks the reservations link while a reservation detail page is open', async () => {
+    signInAs('CUSTOMER')
+    await router.replace('/my-reservations/42')
+
+    const wrapper = mountHeader()
+
+    expect(wrapper.get('a.my-reservations').attributes('aria-current')).toBe('page')
+  })
+
+  it('opens the account menu from the trigger and closes it again with Escape', async () => {
+    signInWithProfile()
+
+    const wrapper = mountHeader()
+    const trigger = wrapper.get('button.account-toggle')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('#account-menu').attributes('style')).toContain('display: none')
+
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('#account-menu').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.get('#account-menu').text()).toContain('ada@example.com')
+
+    await wrapper.get('header').trigger('keydown', { key: 'Escape' })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('#account-menu').attributes('style')).toContain('display: none')
+  })
+
+  it('keeps organizer links out of the header for a customer, also inside the account menu', async () => {
+    signInAs('CUSTOMER')
+
+    const wrapper = mountHeader()
+    await wrapper.get('button.account-toggle').trigger('click')
+
+    expect(wrapper.findAll('a.my-events')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('My events')
+  })
+
+  it('offers the organizer area exactly once to an organizer', () => {
+    signInAs('ORGANIZER')
+
+    const wrapper = mountHeader()
+
+    expect(wrapper.findAll('a.my-events')).toHaveLength(1)
+  })
+
+  it('collapses the navigation behind a menu that closes after navigating', async () => {
+    signInAs('CUSTOMER')
+
+    const wrapper = mountHeader()
+    const navTrigger = wrapper.get('button.nav-toggle')
+    expect(navTrigger.attributes('aria-expanded')).toBe('false')
+    expect(navTrigger.attributes('aria-controls')).toBe('primary-nav')
+
+    await navTrigger.trigger('click')
+    expect(navTrigger.attributes('aria-expanded')).toBe('true')
+
+    await wrapper.get('a.my-reservations').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/my-reservations')
+    expect(navTrigger.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('closes the mobile navigation with Escape', async () => {
+    const wrapper = mountHeader()
+    await wrapper.get('button.nav-toggle').trigger('click')
+    expect(wrapper.get('button.nav-toggle').attributes('aria-expanded')).toBe('true')
+
+    await wrapper.get('header').trigger('keydown', { key: 'Escape' })
+
+    expect(wrapper.get('button.nav-toggle').attributes('aria-expanded')).toBe('false')
+  })
+
   it('clears the token and returns to / on logout', async () => {
     signInWithProfile()
     await router.replace('/profile')

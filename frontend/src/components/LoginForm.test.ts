@@ -5,6 +5,11 @@ import LoginForm from './LoginForm.vue'
 import { router } from '../router'
 import { resetAuth, useAuth } from '../composables/useAuth'
 import type { AuthResult } from '../api/auth'
+// The screens a successful login redirects to are code-split (N5), and a vitest worker cannot fetch
+// a lazy chunk while a test runs, so the redirect these tests assert on would never finish. Loading
+// them here puts them in the worker's module cache; production still ships them as separate chunks.
+import '../views/MyReservationsView.vue'
+import '../components/SeatMap.vue'
 
 const TOKEN_KEY = 'auth.token'
 const UNAVAILABLE_MESSAGE = 'Login is temporarily unavailable, please try again later'

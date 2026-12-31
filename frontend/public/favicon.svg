@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Ticket Booking">
+  <rect width="32" height="32" rx="7" fill="#0B1416" />
+  <path
+    d="M4.5 11.6a2.6 2.6 0 0 1 2.6-2.6h17.8a2.6 2.6 0 0 1 2.6 2.6v1.3a3.4 3.4 0 0 0 0 6.8v1.3a2.6 2.6 0 0 1-2.6 2.6H7.1a2.6 2.6 0 0 1-2.6-2.6v-1.3a3.4 3.4 0 0 0 0-6.8z"
+    fill="#FFB238"
+  />
+  <path d="M18.4 10.4v2.5M18.4 15.1v2.5M18.4 19.8v2.2" stroke="#0B1416" stroke-width="1.7" stroke-linecap="round" />
+  <path d="M8.6 14.2h6.2M8.6 17.6h4" stroke="#0B1416" stroke-width="1.7" stroke-linecap="round" />
+</svg>
