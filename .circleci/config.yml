@@ -99,6 +99,22 @@ jobs:
       - run:
           name: Run Maven build and tests
           command: mvn -B -ntp verify
+      # store_test_results takes a directory, not a glob, so gather every module's reports in one place.
+      # Runs also after failed tests, which is when the results matter most.
+      - run:
+          name: Collect test results
+          when: always
+          command: |
+            # Outside the checkout, so find does not pick up its own copies.
+            mkdir -p /tmp/test-results
+            find . -path '*/target/surefire-reports/TEST-*.xml' -not -path '*/node_modules/*' \
+              -exec cp --parents {} /tmp/test-results/ \;
+            find /tmp/test-results -name '*.xml' | sort
+      - store_test_results:
+          path: /tmp/test-results
+      - store_artifacts:
+          path: /tmp/test-results
+          destination: test-results
       - save_cache:
          paths:
            - ~/.m2
@@ -108,10 +124,6 @@ jobs:
            - frontend/node
            - frontend/node_modules
          key: v2-node-{{ checksum "frontend/package-lock.json" }}
-      - store_test_results:
-         path: "**/target/surefire-reports"
-      - store_artifacts:
-         path: "**/target/surefire-reports"
 
   validate-deployment:
     executor: validation

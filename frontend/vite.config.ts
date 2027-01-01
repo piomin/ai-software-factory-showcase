@@ -17,5 +17,8 @@ export default defineConfig({
     // Process real CSS (instead of stubbing it) so the print layout can be imported with `?raw`
     // and asserted as text in print.test.ts.
     css: true,
+    // The JUnit XML lands next to the Maven modules' Surefire reports, where CircleCI collects it.
+    reporters: ['default', 'junit'],
+    outputFile: { junit: 'target/surefire-reports/TEST-frontend.xml' },
   },
 })
