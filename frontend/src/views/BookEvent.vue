@@ -9,13 +9,20 @@
  * derives it from the Bearer token - so a 401 from the booking call is handled by the global handler
  * that sends the user to the login screen with this page as redirect target (6.5). A link points at
  * the seat map for customers who want to pick their own seats.
+ *
+ * A 5xx or network failure while loading the event renders the kit `LoadError` with `Try again`
+ * (#324); a 4xx answer about this very event id stays a plain message because repeating it changes
+ * nothing. While a booking is outstanding its confirm button says `Booking...` instead of looking
+ * like a dead button.
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import BaseButton from '../components/ui/BaseButton.vue'
+import LoadError from '../components/ui/LoadError.vue'
 import { ApiError, createBooking } from '../api/bookings'
 import { fetchEvent, type Event } from '../api/events'
+import { isRetryableError } from '../api/http'
 import { formatPln } from '../utils/formatPrice'
 
 const MIN_TICKETS = 1
@@ -32,6 +39,8 @@ const eventId = Number(route.params.eventId)
 const event = ref<Event | null>(null)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
+/** Whether the last failure was a 5xx or a network failure, the only ones worth a `Try again`. */
+const loadRetryable = ref(true)
 
 const tickets = ref(String(MIN_TICKETS))
 const ticketsError = ref<string | null>(null)
@@ -85,16 +94,21 @@ function step(delta: number): void {
     next > ticketLimit.value && ticketLimit.value < MAX_TICKETS ? availabilityReason.value : null
 }
 
-onMounted(async () => {
+onMounted(loadEvent)
+
+/** Fetches the event being booked; also the retry target behind `Try again` (#324). */
+async function loadEvent(): Promise<void> {
   loading.value = true
+  loadError.value = null
   try {
     event.value = await fetchEvent(eventId)
   } catch (reason: unknown) {
+    loadRetryable.value = isRetryableError(reason)
     loadError.value = messageOf(reason, EVENT_UNAVAILABLE)
   } finally {
     loading.value = false
   }
-})
+}
 
 async function onSubmit(): Promise<void> {
   ticketsError.value = null
@@ -136,7 +150,12 @@ function messageOf(reason: unknown, unavailable: string): string {
     </p>
 
     <p v-if="loading" class="loading">Loading event...</p>
-    <p v-else-if="loadError" class="error load-error">{{ loadError }}</p>
+    <LoadError
+      v-else-if="loadError !== null"
+      :message="loadError"
+      :retryable="loadRetryable"
+      @retry="loadEvent"
+    />
 
     <template v-else-if="event">
       <dl class="event-summary">
@@ -188,7 +207,14 @@ function messageOf(reason: unknown, unavailable: string): string {
         <p v-else-if="availabilityReason !== null" class="availability-reason">{{ availabilityReason }}</p>
         <p v-if="formTotal !== null" class="form-total tabular-figures">Total: {{ formatPln(formTotal) }}</p>
         <p v-if="submitError" class="error submit-error" role="alert">{{ submitError }}</p>
-        <button type="submit" class="confirm" :disabled="submitting || soldOut">Book</button>
+        <button
+          type="submit"
+          class="confirm"
+          :disabled="submitting || soldOut"
+          :aria-busy="submitting ? 'true' : undefined"
+        >
+          {{ submitting ? 'Booking...' : 'Book' }}
+        </button>
       </form>
     </template>
   </section>

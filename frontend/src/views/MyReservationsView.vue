@@ -9,18 +9,19 @@
  * `Event #<id>` so a lookup failure never blanks the list.
  * Seat-based bookings list their seats (sector, row and number) instead of the ticket count;
  * bookings created before seat selection keep showing it and never render an empty seat cell.
- * The three screen states come from the UI kit: a `LoadingSkeleton` while fetching, a danger
- * `Alert` whose Retry button repeats the very same fetch, and an `EmptyState` for a customer
- * without reservations - no hand-rolled loading or error text.
+ * The three screen states come from the UI kit: a `LoadingSkeleton` while fetching, the kit
+ * `LoadError` whose `Try again` button repeats the very same fetch (#324, no button for a 4xx a
+ * repeated call cannot change), and an `EmptyState` for a customer without reservations - no
+ * hand-rolled loading or error text.
  */
 import { onMounted, ref } from 'vue'
 
 import { ApiError, fetchMyBookings, type Booking, type SeatOnBooking } from '../api/bookings'
 import { fetchEvents, type Event } from '../api/events'
-import Alert from '../components/ui/Alert.vue'
-import BaseButton from '../components/ui/BaseButton.vue'
+import { isRetryableError } from '../api/http'
 import EmptyState from '../components/ui/EmptyState.vue'
 import EventPoster from '../components/ui/EventPoster.vue'
+import LoadError from '../components/ui/LoadError.vue'
 import LoadingSkeleton from '../components/ui/LoadingSkeleton.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import TicketStub from '../components/ui/TicketStub.vue'
@@ -33,10 +34,12 @@ const bookings = ref<Booking[]>([])
 const eventsById = ref<Record<number, Event>>({})
 const loading = ref(true)
 const loadError = ref<string | null>(null)
+/** Whether the last failure was a 5xx or a network failure, the only ones worth a `Try again`. */
+const loadRetryable = ref(true)
 
 onMounted(loadReservations)
 
-/** Fetches bookings and the event map; also the retry target so the Retry button never drifts. */
+/** Fetches bookings and the event map; also the retry target so `Try again` never drifts. */
 async function loadReservations(): Promise<void> {
   loading.value = true
   loadError.value = null
@@ -45,6 +48,7 @@ async function loadReservations(): Promise<void> {
     bookings.value = loaded
     eventsById.value = events
   } catch (reason: unknown) {
+    loadRetryable.value = isRetryableError(reason)
     loadError.value = messageOf(reason)
   } finally {
     loading.value = false
@@ -101,10 +105,12 @@ function messageOf(reason: unknown): string {
     <h2>My reservations</h2>
 
     <LoadingSkeleton v-if="loading" class="list-loading" :lines="4" label="Loading reservations" />
-    <div v-else-if="loadError" class="load-error">
-      <Alert variant="danger">{{ loadError }}</Alert>
-      <BaseButton class="retry-button" variant="secondary" @click="loadReservations">Retry</BaseButton>
-    </div>
+    <LoadError
+      v-else-if="loadError !== null"
+      :message="loadError"
+      :retryable="loadRetryable"
+      @retry="loadReservations"
+    />
     <EmptyState v-else-if="bookings.length === 0" class="empty" title="You have no reservations yet." />
 
     <ul v-else class="booking-list">
@@ -198,15 +204,5 @@ function messageOf(reason: unknown): string {
 .next-action {
   display: inline-block;
   margin-top: var(--space-s);
-}
-
-.load-error {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-s);
-}
-
-.retry-button {
-  align-self: flex-start;
 }
 </style>

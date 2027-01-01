@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import ProfileView from './ProfileView.vue'
 import Header from '../components/Header.vue'
@@ -219,6 +220,74 @@ describe('ProfileView', () => {
     expect(header.get('.display-name').text()).toBe('Ada L.')
     expect(useAuth().profile.value).toEqual(renamed)
     expect(sessionStorage.getItem(PROFILE_KEY)).toBe(JSON.stringify(renamed))
+  })
+
+  it('names the waiting save on its button while the answer is outstanding', async () => {
+    await signInAtProfile()
+    let settleSave!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settleSave = resolve
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+      if (key === 'PATCH /api/accounts/me') {
+        return outstanding
+      }
+      return asResponse(200, profile)
+    })
+
+    const wrapper = mountProfile()
+    await flushPromises()
+
+    await wrapper.get('#displayName').setValue('Ada L.')
+    await wrapper.get('form.display-name-form').trigger('submit')
+    await nextTick()
+
+    const save = wrapper.get('button.save-name')
+    expect(save.text()).toBe('Saving...')
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.name-saved').exists()).toBe(false)
+
+    settleSave(asResponse(200, renamed))
+    await flushPromises()
+
+    expect(wrapper.get('button.save-name').text()).toBe('Save display name')
+    expect(wrapper.get('.name-saved').text()).toBe('Display name updated')
+  })
+
+  it('names the waiting password change on its button while the answer is outstanding', async () => {
+    await signInAtProfile()
+    let settleSave!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settleSave = resolve
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
+      if (key === 'PUT /api/accounts/me/password') {
+        return outstanding
+      }
+      return asResponse(200, profile)
+    })
+
+    const wrapper = mountProfile()
+    await flushPromises()
+
+    await wrapper.get('#currentPassword').setValue('secret1234')
+    await wrapper.get('#newPassword').setValue('secret5678')
+    await wrapper.get('#confirmPassword').setValue('secret5678')
+    await wrapper.get('form.password-form').trigger('submit')
+    await nextTick()
+
+    const save = wrapper.get('button.save-password')
+    expect(save.text()).toBe('Saving...')
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.password-saved').exists()).toBe(false)
+
+    settleSave(asResponse(204, undefined))
+    await flushPromises()
+
+    expect(wrapper.get('button.save-password').text()).toBe('Change password')
+    expect(wrapper.get('.password-saved').text()).toBe('Password updated')
   })
 
   it('keeps the session profile untouched when the rename is rejected', async () => {

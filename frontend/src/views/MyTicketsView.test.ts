@@ -54,13 +54,27 @@ function asResponse(status: number, body?: unknown): Response {
   } as Response
 }
 
-/** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404. */
-function mockEndpoints(replies: Record<string, Reply>): void {
+/**
+ * Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404. A list of replies is consumed
+ * call by call (the last one repeats) so a retry can answer differently than the failed load.
+ */
+function mockEndpoints(replies: Record<string, Reply | Reply[]>): void {
+  const queues = new Map<string, Reply[]>()
+  for (const [key, value] of Object.entries(replies)) {
+    queues.set(key, Array.isArray(value) ? [...value] : [value])
+  }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
-    const reply = replies[key]
+    const queue = queues.get(key)
+    const reply = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0]
     return asResponse(reply?.status ?? 404, reply?.body)
   })
+}
+
+function requestedCalls(): string[] {
+  return vi.mocked(globalThis.fetch).mock.calls.map(
+    (call) => `${(call[1]?.method ?? 'GET').toUpperCase()} ${String(call[0])}`,
+  )
 }
 
 const mounted: VueWrapper[] = []
@@ -200,7 +214,8 @@ describe('MyTicketsView', () => {
     const wrapper = mountTickets()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe(NOT_FOUND_MESSAGE)
+    expect(wrapper.get('.load-error-message').text()).toBe(NOT_FOUND_MESSAGE)
+    expect(wrapper.find('.retry-button').exists()).toBe(false)
     expect(wrapper.find('.ticket-card').exists()).toBe(false)
     expect(ticketQrSvg).not.toHaveBeenCalled()
   })
@@ -217,17 +232,46 @@ describe('MyTicketsView', () => {
     const wrapper = mountTickets()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe('Tickets exist only for paid reservations')
+    expect(wrapper.get('.load-error-message').text()).toBe('Tickets exist only for paid reservations')
+    expect(wrapper.find('.retry-button').exists()).toBe(false)
   })
 
-  it('shows the availability message when the service is down', async () => {
+  it('shows the availability message with a retry that fetches the tickets again', async () => {
+    await signInAtTickets()
+    mockEndpoints({
+      [`GET ${TICKETS_PATH}`]: [
+        { status: 503, body: {} },
+        { status: 200, body: [ticket()] },
+      ],
+    })
+
+    const wrapper = mountTickets()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(UNAVAILABLE_MESSAGE)
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
+
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.findAll('.ticket-card')).toHaveLength(1)
+    expect(requestedCalls().filter((call) => call === `GET ${TICKETS_PATH}`)).toHaveLength(2)
+  })
+
+  it('still offers Try again when the retry runs into the same failure', async () => {
     await signInAtTickets()
     mockEndpoints({ [`GET ${TICKETS_PATH}`]: { status: 503, body: {} } })
 
     const wrapper = mountTickets()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe(UNAVAILABLE_MESSAGE)
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(UNAVAILABLE_MESSAGE)
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
+    expect(requestedCalls().filter((call) => call === `GET ${TICKETS_PATH}`)).toHaveLength(2)
   })
 
   it('renders all tickets of a multi-ticket reservation', async () => {

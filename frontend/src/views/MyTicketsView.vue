@@ -12,8 +12,10 @@
  * A 404 (unknown id or a reservation of someone else) and a 401 are rendered as a friendly
  * not-found state and never reveal that the id exists (3.4); 409 "Booking Not Confirmed" and
  * other 4xx show the server detail; 5xx and network failures show the client's unavailable
- * message. `@media print` rules in `assets/print.css` put one ticket per page without navigation
- * in black on white (8.4).
+ * message. All of them render through the kit `LoadError`, whose `Try again` button repeats the very
+ * same fetch (#324, req 8.1/8.3 of #261) and which hides that button for the 4xx answers a repeated
+ * call cannot change. `@media print` rules in `assets/print.css` put one ticket per page without
+ * navigation in black on white (8.4).
  */
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -25,8 +27,10 @@ import {
   type BookingTicket,
   type TicketEvent,
 } from '../api/tickets'
+import { isRetryableError } from '../api/http'
 import TicketQr from '../components/TicketQr.vue'
 import EventPoster from '../components/ui/EventPoster.vue'
+import LoadError from '../components/ui/LoadError.vue'
 import TicketStub from '../components/ui/TicketStub.vue'
 import { formatEventDate, formatTicketStatus } from '../utils/format'
 
@@ -44,17 +48,24 @@ const bookingId = Number(route.params.id)
 const tickets = ref<BookingTicket[]>([])
 const loading = ref(true)
 const errorMessage = ref<string | null>(null)
+/** Whether the last failure was a 5xx or a network failure, the only ones worth a `Try again`. */
+const loadRetryable = ref(true)
 
-onMounted(async () => {
+onMounted(loadTickets)
+
+/** Fetches the tickets of this reservation; also the retry target behind `Try again` (#324). */
+async function loadTickets(): Promise<void> {
   loading.value = true
+  errorMessage.value = null
   try {
     tickets.value = await fetchBookingTickets(bookingId)
   } catch (reason: unknown) {
+    loadRetryable.value = isRetryableError(reason)
     errorMessage.value = messageOf(reason)
   } finally {
     loading.value = false
   }
-})
+}
 
 /** Only VALID tickets are live credentials; anything else is stamped and never renders a QR. */
 function isScannable(ticket: BookingTicket): boolean {
@@ -102,7 +113,12 @@ function printTickets(): void {
     <h2>Tickets</h2>
 
     <p v-if="loading" class="loading">Loading tickets...</p>
-    <p v-else-if="errorMessage" class="error load-error" role="alert">{{ errorMessage }}</p>
+    <LoadError
+      v-else-if="errorMessage !== null"
+      :message="errorMessage"
+      :retryable="loadRetryable"
+      @retry="loadTickets"
+    />
 
     <template v-else>
       <button type="button" class="print-button" @click="printTickets">Print tickets</button>
@@ -259,9 +275,5 @@ function printTickets(): void {
   font-style: italic;
   margin: var(--space-xs) 0 0;
   text-align: center;
-}
-
-.error {
-  color: var(--color-danger);
 }
 </style>

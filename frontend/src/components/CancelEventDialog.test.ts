@@ -188,6 +188,8 @@ describe('CancelEventDialog', () => {
     await wrapper.get('button.confirm').trigger('click')
 
     expect(spy).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('button.confirm').text()).toBe('Cancelling...')
+    expect(wrapper.get('button.confirm').attributes('aria-busy')).toBe('true')
     resolve(asResponse(200, settled))
     await flushPromises()
 

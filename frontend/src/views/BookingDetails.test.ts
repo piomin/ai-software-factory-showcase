@@ -426,6 +426,7 @@ describe('BookingDetails', () => {
     await flushPromises()
 
     expect(wrapper.get('.load-error').text()).toBe("We couldn't find that reservation")
+    expect(wrapper.find('.retry-button').exists()).toBe(false)
     expect(wrapper.find('.reservation-details').exists()).toBe(false)
     expect(wrapper.find('form.payment-form').exists()).toBe(false)
     expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
@@ -444,22 +445,63 @@ describe('BookingDetails', () => {
     await flushPromises()
 
     expect(wrapper.get('.load-error').text()).toBe("We couldn't find that reservation")
+    expect(wrapper.find('.retry-button').exists()).toBe(false)
     expect(wrapper.find('.reservation-details').exists()).toBe(false)
   })
 
-  it('shows the availability message when the booking-service is unreachable', async () => {
+  it('shows the availability message with a retry that loads the reservation again', async () => {
+    await signInAtDetails()
+    mockEndpoints({
+      [`GET ${BOOKING_PATH}`]: [
+        {
+          status: 503,
+          body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+        },
+        { status: 200, body: booking },
+      ],
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+    })
+
+    const wrapper = mountDetails()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(
+      'Reservation details are temporarily unavailable, please try again later',
+    )
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
+
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.get('.event-name').text()).toBe('Jazz Evening')
+    expect(
+      fetchCalls().filter(
+        (call) => `${(call[1] as RequestInit | undefined)?.method ?? 'GET'} ${String(call[0])}` === `GET ${BOOKING_PATH}`,
+      ),
+    ).toHaveLength(2)
+  })
+
+  it('still offers Try again when the retry runs into the same failure', async () => {
     await signInAtDetails()
     mockEndpoints({
       [`GET ${BOOKING_PATH}`]: {
         status: 503,
         body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
       },
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
     })
 
     const wrapper = mountDetails()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe('Reservation details are temporarily unavailable, please try again later')
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(
+      'Reservation details are temporarily unavailable, please try again later',
+    )
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
   })
 
   it('falls back to the event id when the event cannot be resolved', async () => {
@@ -634,6 +676,7 @@ describe('BookingDetails', () => {
 
     expect(postedBodies(PAY_PATH)).toHaveLength(1)
     expect(wrapper.get('button.pay').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button.pay').text()).toBe('Paying...')
 
     gate.release?.(asResponse(200, accepted))
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -973,6 +1016,9 @@ describe('BookingDetails', () => {
     expect(wrapper.find('.cancel-booking-dialog').exists()).toBe(false)
     expect(wrapper.get('.booking-status').text()).toBe('Cancelled')
     expect(wrapper.find('button.cancel-booking').exists()).toBe(false)
+    expect(wrapper.get('.cancel-result').text()).toBe(
+      'Reservation cancelled',
+    )
   })
 
   it('leaves the reservation untouched when the confirmation is dismissed', async () => {
