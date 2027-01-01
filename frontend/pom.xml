@@ -56,6 +56,16 @@
                         </configuration>
                     </execution>
                     <execution>
+                        <!-- N5 of #260: fail the build when the eager (first-page) chunks exceed the gzip budget. -->
+                        <id>npm run check-bundle-size</id>
+                        <goals>
+                            <goal>npm</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>run check-bundle-size</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>npm test</id>
                         <goals>
                             <goal>npm</goal>
