@@ -128,6 +128,11 @@ export function useSeatMap(eventId: number) {
    */
   const prunedSeats = ref<Seat[]>([])
 
+  /**
+   * Id to seat index, rebuilt only when the seat list itself changes. Exposed so the screen can
+   * resolve a delegated event target (or any other id lookup) in O(1) instead of walking the full
+   * list on every click, hover or focus of a 2,000 seat plan (N5).
+   */
   const seatsById = computed(() => new Map(seats.value.map((seat) => [seat.id, seat])))
 
   const storageKey = seatSelectionKey(eventId)
@@ -375,6 +380,7 @@ export function useSeatMap(eventId: number) {
   return {
     sectors,
     seats,
+    seatsById,
     loading,
     refreshing,
     loadError,

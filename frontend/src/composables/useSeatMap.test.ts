@@ -118,6 +118,14 @@ describe('useSeatMap', () => {
     expect(map.reserveDisabledReason.value).toBe('Select at least one seat')
   })
 
+  it('exposes the id index the screen resolves event targets through, and it ignores unknown ids', async () => {
+    const map = await setupWithSeatMap(3)
+
+    expect(map.seatsById.value.size).toBe(3)
+    expect(map.seatsById.value.get(101)).toBe(map.seats.value[0])
+    expect(map.seatsById.value.get(999)).toBeUndefined()
+  })
+
   it('names the reservation after the signed-in account, keeping the API signature', async () => {
     const map = await setupWithSeatMap(3)
     setProfile({ email: 'ada@example.com', displayName: 'Ada Lovelace' })
