@@ -7,7 +7,9 @@
  * reading; a dismiss - the "Keep reservation" button, the dialog close button or Escape - closes
  * it without any request, and the shared dialog adds the focus trap and focus return.
  *
- * The confirm button posts once and is disabled while the answer is outstanding. A rejected attempt
+ * The confirm button posts once and, while the answer is outstanding, is disabled *and* says what
+ * it is waiting for - `Cancelling...` - so a slow service never looks like a dead button (#324).
+ * A rejected attempt
  * keeps the dialog open with the service's own Problem Details text so a 409 ("already cancelled or
  * expired") can be retried or dismissed (N3).
  */
@@ -79,8 +81,15 @@ function messageOf(reason: unknown): string {
       </p>
 
       <div class="dialog-actions">
-        <button v-if="cancelled === null" type="button" class="confirm" :disabled="pending" @click="onConfirm">
-          Cancel reservation
+        <button
+          v-if="cancelled === null"
+          type="button"
+          class="confirm"
+          :disabled="pending"
+          :aria-busy="pending ? 'true' : undefined"
+          @click="onConfirm"
+        >
+          {{ pending ? 'Cancelling...' : 'Cancel reservation' }}
         </button>
         <button type="button" class="dismiss" @click="emit('closed')">
           {{ cancelled === null ? 'Keep reservation' : 'Close' }}

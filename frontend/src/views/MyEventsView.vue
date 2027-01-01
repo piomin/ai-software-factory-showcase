@@ -6,7 +6,8 @@
  * form, an edit first loads the full event through `fetchMyEvent` because the list rows omit the
  * description, and a cancel hands the dialog the numbers it shows. After the form saved something or a
  * cancellation was accepted the list is remounted, so the organizer always sees the state the server
- * has.
+ * has - and the answer of the cancel is handed to `MyEvents` as a notice, so it is rendered inside
+ * the row of the event that was cancelled instead of floating over the table (#324).
  */
 import { ref } from 'vue'
 
@@ -21,12 +22,22 @@ import CancelEventDialog from '../components/CancelEventDialog.vue'
 import EventForm from '../components/EventForm.vue'
 import MyEvents from '../components/MyEvents.vue'
 
+const EVENT_CANCELLED_MESSAGE = 'Event cancelled'
+
+/** The shape of the `notice` prop of `MyEvents`, kept in sync with the row message of that list. */
+interface EventNotice {
+  eventId: number
+  text: string
+  tone: 'success' | 'error'
+}
+
 const listKey = ref(0)
 const formKey = ref(0)
 const formOpen = ref(false)
 const formEvent = ref<ManagedEvent | null>(null)
 const cancellingEvent = ref<OwnedEvent | null>(null)
 const editLoadError = ref<string | null>(null)
+const cancelNotice = ref<EventNotice | null>(null)
 
 function openCreate(): void {
   editLoadError.value = null
@@ -54,6 +65,13 @@ function onSaved(): void {
 }
 
 function onCancelled(): void {
+  if (cancellingEvent.value !== null) {
+    cancelNotice.value = {
+      eventId: cancellingEvent.value.id,
+      text: EVENT_CANCELLED_MESSAGE,
+      tone: 'success',
+    }
+  }
   refreshList()
 }
 
@@ -83,7 +101,7 @@ function messageOf(reason: unknown): string {
 
     <p v-if="editLoadError !== null" class="error edit-load-error" role="alert">{{ editLoadError }}</p>
 
-    <MyEvents :key="listKey" @edit="onEdit" @cancel="onCancel" />
+    <MyEvents :key="listKey" :notice="cancelNotice" @edit="onEdit" @cancel="onCancel" />
 
     <EventForm
       v-if="formOpen"

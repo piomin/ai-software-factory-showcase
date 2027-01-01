@@ -53,6 +53,15 @@ export interface UnavailableSeat {
   status: string
 }
 
+/**
+ * Whether repeating the failed call could change the answer (#324): a 5xx, an unparseable body and a
+ * network failure (`status` 0) yes, a 4xx the service answered deliberately no. Load-error renderers
+ * use it to decide whether they may offer a `Try again` button at all.
+ */
+export function isRetryableError(reason: unknown): boolean {
+  return !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500)
+}
+
 /** Fallback shown when a module does not pass its own {@link RequestOptions.unavailableMessage}. */
 export const DEFAULT_UNAVAILABLE_MESSAGE = 'The service is temporarily unavailable'
 

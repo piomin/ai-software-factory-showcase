@@ -326,13 +326,13 @@ describe('MyReservationsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.get('.load-error [role="alert"]').text()).toBe('Your reservations are temporarily unavailable, please try again later')
-    expect(wrapper.get('.retry-button').text()).toBe('Retry')
+    expect(wrapper.get('.load-error-message').text()).toBe('Your reservations are temporarily unavailable, please try again later')
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
     expect(wrapper.find('.booking-row').exists()).toBe(false)
     expect(wrapper.find('.empty').exists()).toBe(false)
   })
 
-  it('re-fetches when Retry is clicked after a failed load', async () => {
+  it('re-fetches when Try again is clicked after a failed load', async () => {
     await signInAtMyReservations()
     mockEndpoints({
       [`GET ${BOOKINGS_PATH}`]: {
@@ -356,6 +356,28 @@ describe('MyReservationsView', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.findAll('.booking-row')).toHaveLength(1)
     expect(wrapper.get('.booking-row .next-action').text()).toBe('Open tickets')
+  })
+
+  it('still offers Try again when the retry runs into the same failure', async () => {
+    await signInAtMyReservations()
+    mockEndpoints({
+      [`GET ${BOOKINGS_PATH}`]: {
+        status: 503,
+        body: { title: 'Service Unavailable', detail: 'booking-service is down', status: 503 },
+      },
+      [`GET ${EVENTS_PATH}`]: { status: 200, body: events },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(
+      'Your reservations are temporarily unavailable, please try again later',
+    )
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
   })
 
   it('shows the loading skeleton while the reservations are being fetched', async () => {

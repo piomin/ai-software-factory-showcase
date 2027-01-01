@@ -245,6 +245,7 @@ describe('MyEventsView', () => {
     expect(requestedCalls()).toEqual([`GET ${MY_EVENTS_PATH}`, `POST ${CANCEL_PATH}`, `GET ${MY_EVENTS_PATH}`])
     expect(wrapper.find('.event-form').exists()).toBe(false)
     expect(wrapper.get('.data-table-row .status').text()).toBe('Cancelled')
+    expect(wrapper.get('.data-table-row .action-message').text()).toBe('Event cancelled')
   })
 
   it('closes the dialog without cancelling when the organizer keeps the event', async () => {

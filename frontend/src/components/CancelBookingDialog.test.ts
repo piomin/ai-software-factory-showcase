@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import CancelBookingDialog from './CancelBookingDialog.vue'
 import { formatPln } from '../utils/formatPrice'
@@ -131,6 +132,31 @@ describe('CancelBookingDialog', () => {
     expect(wrapper.get('.cancel-confirmed').text()).toContain('cancelled')
     expect(wrapper.find('button.confirm').exists()).toBe(false)
     expect(wrapper.get('button.dismiss').text()).toBe('Close')
+  })
+
+  it('names the waiting cancel on the confirm button while the answer is outstanding', async () => {
+    mockEndpoints({ [`POST ${CANCEL_PATH}`]: { status: 200, body: cancelledBooking } })
+
+    let settleCancel!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settleCancel = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(() => outstanding)
+
+    const wrapper = mountDialog()
+    await wrapper.get('button.confirm').trigger('click')
+    await nextTick()
+
+    const confirmButton = wrapper.get('button.confirm')
+    expect(confirmButton.text()).toBe('Cancelling...')
+    expect(confirmButton.attributes('disabled')).toBeDefined()
+    expect(confirmButton.attributes('aria-busy')).toBe('true')
+
+    settleCancel(asResponse(200, cancelledBooking))
+    await flushPromises()
+
+    expect(wrapper.find('button.confirm').exists()).toBe(false)
+    expect(wrapper.emitted('cancelled')).toEqual([[cancelledBooking]])
   })
 
   it('opens as a modal and Escape dismisses it without cancelling', async () => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import BookEvent from './BookEvent.vue'
 import { router, setupUnauthorizedRedirect } from '../router'
@@ -56,13 +57,27 @@ function asResponse(status: number, body?: unknown): Response {
   } as Response
 }
 
-/** Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. */
-function mockEndpoints(replies: Record<string, Reply>): void {
+/**
+ * Stubs `fetch` per `<METHOD> <path>`; anything unexpected answers 404 so mistakes stay visible. A
+ * list of replies is consumed call by call (the last one repeats) so a retry can answer differently.
+ */
+function mockEndpoints(replies: Record<string, Reply | Reply[]>): void {
+  const queues = new Map<string, Reply[]>()
+  for (const [key, value] of Object.entries(replies)) {
+    queues.set(key, Array.isArray(value) ? [...value] : [value])
+  }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${String(input)}`
-    const reply = replies[key] ?? { status: 404, body: { title: 'Not Found', detail: `Unexpected call ${key}` } }
-    return asResponse(reply.status, reply.body)
+    const queue = queues.get(key)
+    const reply = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0]
+    return asResponse(reply?.status ?? 404, reply?.body ?? { title: 'Not Found', detail: `Unexpected call ${key}` })
   })
+}
+
+function requestedCalls(): string[] {
+  return vi.mocked(globalThis.fetch).mock.calls.map(
+    (call) => `${(call[1]?.method ?? 'GET').toUpperCase()} ${String(call[0])}`,
+  )
 }
 
 function bodyOf(method: string, path: string): Record<string, unknown> {
@@ -134,7 +149,32 @@ describe('BookEvent', () => {
     expect(normalize(wrapper.get('.event-summary .event-price').text())).toBe('129,99 zł')
   })
 
-  it('shows the availability message when the event cannot be loaded', async () => {
+  it('shows the availability message with a retry that loads the event again', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: [
+        { status: 503, body: { title: 'Service Unavailable', detail: 'event-service is down', status: 503 } },
+        { status: 200, body: event },
+      ],
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(
+      'Event details are temporarily unavailable, please try again later',
+    )
+    expect(wrapper.find('.booking-form').exists()).toBe(false)
+
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.find('.booking-form').exists()).toBe(true)
+    expect(requestedCalls().filter((call) => call === `GET ${EVENT_PATH}`)).toHaveLength(2)
+  })
+
+  it('still offers Try again when the retry runs into the same failure', async () => {
     await signInAtBookEvent()
     mockEndpoints({
       [`GET ${EVENT_PATH}`]: {
@@ -146,8 +186,52 @@ describe('BookEvent', () => {
     const wrapper = mountBookEvent()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe('Event details are temporarily unavailable, please try again later')
-    expect(wrapper.find('.booking-form').exists()).toBe(false)
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe(
+      'Event details are temporarily unavailable, please try again later',
+    )
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
+    expect(requestedCalls().filter((call) => call === `GET ${EVENT_PATH}`)).toHaveLength(2)
+  })
+
+  it('names the waiting booking on its confirm button while the answer is outstanding', async () => {
+    await signInAtBookEvent()
+    mockEndpoints({
+      [`GET ${EVENT_PATH}`]: { status: 200, body: event },
+      [`POST ${BOOKINGS_PATH}`]: { status: 201, body: pending },
+    })
+    stubRouterReplace()
+
+    let settleBooking!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settleBooking = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST' && String(input) === BOOKINGS_PATH) {
+        return outstanding
+      }
+      return asResponse(200, event)
+    })
+
+    const wrapper = mountBookEvent()
+    await flushPromises()
+
+    await wrapper.get('form.booking-form').trigger('submit')
+    await nextTick()
+
+    const confirm = wrapper.get('button.confirm')
+    expect(confirm.text()).toBe('Booking...')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(confirm.attributes('aria-busy')).toBe('true')
+
+    settleBooking(asResponse(201, pending))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.get('button.confirm').text()).toBe('Book')
   })
 
   it('goes straight to the payment screen when the ticket booking succeeds (6.1)', async () => {

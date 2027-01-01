@@ -123,8 +123,14 @@ function messageOf(reasonOfFailure: unknown): string {
           />
         </FormField>
         <div class="dialog-actions">
-          <button type="button" class="confirm" :disabled="pending" @click="onConfirm">
-            {{ refundsPending ? 'Retry cancellation' : 'Cancel event' }}
+          <button
+            type="button"
+            class="confirm"
+            :disabled="pending"
+            :aria-busy="pending ? 'true' : undefined"
+            @click="onConfirm"
+          >
+            {{ pending ? 'Cancelling...' : refundsPending ? 'Retry cancellation' : 'Cancel event' }}
           </button>
           <button type="button" class="dismiss" @click="emit('closed')">Keep event</button>
         </div>

@@ -46,12 +46,14 @@ import {
   type SeatOnBooking,
 } from '../api/bookings'
 import { fetchEvent } from '../api/events'
+import { isRetryableError } from '../api/http'
 import CancelBookingDialog from '../components/CancelBookingDialog.vue'
 import Alert from '../components/ui/Alert.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import BaseIcon from '../components/ui/BaseIcon.vue'
 import EventPoster from '../components/ui/EventPoster.vue'
 import FormField from '../components/ui/FormField.vue'
+import LoadError from '../components/ui/LoadError.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import TextInput from '../components/ui/TextInput.vue'
 import TicketStub from '../components/ui/TicketStub.vue'
@@ -63,6 +65,8 @@ const NOT_FOUND_MESSAGE = 'We couldn\'t find that reservation'
 /** Shown for 5xx, unparseable bodies and network failures (N3). */
 const DETAILS_UNAVAILABLE = 'Reservation details are temporarily unavailable, please try again later'
 const DECLINED_MESSAGE = 'The card was declined, please try another card'
+/** Stays on the screen where the cancel button was, once the dialog reported the cancel (#324). */
+const CANCELLED_MESSAGE = 'Reservation cancelled'
 const EXPIRED_MESSAGE = 'Payment window expired'
 /** The only payment-window changes worth interrupting a screen reader for (N3). */
 const URGENT_ANNOUNCEMENT = 'Under two minutes left to pay'
@@ -77,6 +81,11 @@ const booking = ref<Booking | null>(null)
 const eventName = ref('')
 const loading = ref(true)
 const errorMessage = ref<string | null>(null)
+/** Whether the last load failure was a 5xx or a network failure: the only ones worth a `Try again`,
+ * while the 401/404 of req 3.4 and any other 4xx are shown without that button (#324). */
+const loadRetryable = ref(true)
+/** The answer of a cancel that went through, shown where the cancel button was (#324). */
+const cancelResult = ref<string | null>(null)
 
 const card = ref<CardDetails>({ cardNumber: '', holderName: '', expiry: '', cvv: '' })
 const paying = ref(false)
@@ -180,8 +189,14 @@ const missingFields = computed<string[]>(() => {
   return entries.filter(([, value]) => value.trim() === '').map(([field]) => field)
 })
 
-onMounted(async () => {
+onMounted(loadBooking)
+
+onUnmounted(stopCountdown)
+
+/** Reads the reservation and its event; also the retry target behind `Try again` (#324). */
+async function loadBooking(): Promise<void> {
   loading.value = true
+  errorMessage.value = null
   try {
     const loaded = await fetchBooking(bookingId)
     booking.value = loaded
@@ -190,13 +205,12 @@ onMounted(async () => {
       startCountdown()
     }
   } catch (reason: unknown) {
+    loadRetryable.value = isRetryableError(reason)
     errorMessage.value = messageOf(reason)
   } finally {
     loading.value = false
   }
-})
-
-onUnmounted(stopCountdown)
+}
 
 async function loadEventName(eventId: number): Promise<string> {
   try {
@@ -206,8 +220,13 @@ async function loadEventName(eventId: number): Promise<string> {
   }
 }
 
+/** The two answers that mean "this id is none of yours" and therefore never show a retry (3.4). */
+function isNotFound(reason: unknown): boolean {
+  return reason instanceof ApiError && (reason.status === 401 || reason.status === 404)
+}
+
 function messageOf(reason: unknown): string {
-  if (reason instanceof ApiError && (reason.status === 401 || reason.status === 404)) {
+  if (isNotFound(reason)) {
     return NOT_FOUND_MESSAGE
   }
   if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
@@ -347,6 +366,7 @@ function paymentMessageOf(reason: unknown): string {
 
 function onCancelClick(): void {
   paymentError.value = null
+  cancelResult.value = null
   cancelling.value = true
 }
 
@@ -354,6 +374,7 @@ function onCancelled(cancelled: Booking): void {
   stopCountdown()
   booking.value = cancelled
   cancelling.value = false
+  cancelResult.value = CANCELLED_MESSAGE
 }
 </script>
 
@@ -362,7 +383,12 @@ function onCancelled(cancelled: Booking): void {
     <h2>Reservation</h2>
 
     <p v-if="loading" class="loading">Loading reservation...</p>
-    <p v-else-if="errorMessage" class="error load-error" role="alert">{{ errorMessage }}</p>
+    <LoadError
+      v-else-if="errorMessage !== null"
+      :message="errorMessage"
+      :retryable="loadRetryable"
+      @retry="loadBooking"
+    />
 
     <template v-else-if="booking">
       <div v-if="paymentCelebrated" ref="successBlock" class="payment-success" tabindex="-1">
@@ -491,7 +517,7 @@ function onCancelled(cancelled: Booking): void {
         </div>
 
         <BaseButton class="pay" type="submit" variant="primary" :pending="paying">
-          Pay now
+          {{ paying ? 'Paying...' : 'Pay now' }}
         </BaseButton>
       </form>
 
@@ -503,6 +529,8 @@ function onCancelled(cancelled: Booking): void {
       >
         Cancel reservation
       </button>
+
+      <p v-if="cancelResult !== null" class="success cancel-result" role="status">{{ cancelResult }}</p>
 
       <CancelBookingDialog
         v-if="cancelling"
@@ -671,6 +699,13 @@ function onCancelled(cancelled: Booking): void {
   cursor: pointer;
   align-self: flex-start;
   margin-bottom: var(--space-m);
+}
+
+/* The answer to the cancel lives where the button was (#324), so the customer never has to look
+   for it after the dialog closes. */
+.cancel-result {
+  color: var(--color-success);
+  margin: 0 0 var(--space-m);
 }
 
 .error {

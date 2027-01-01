@@ -14,7 +14,8 @@ import TextInput from '../components/ui/TextInput.vue'
  * account data, change display name, change password - each carrying its own inline success/error
  * {@link Alert} beside its own form, so a message for one action never appears under another. The
  * fields use the shared kit and every password input has a show/hide toggle; the password rules are
- * shown as a hint before any submit.
+ * shown as a hint before any submit. While a save is outstanding its button says `Saving...`, so the
+ * message and the button that produced it stay one block the customer can read at a glance (#324).
  *
  * Validation the customer can fix locally still runs before a request; everything else is rendered
  * from the Problem Details returned by the account service. `useAuth` and the 401 redirect (#97/#98,
@@ -133,7 +134,9 @@ function messageOf(reason: unknown): string {
           <TextInput v-model="displayName" name="displayName" :maxlength="MAX_DISPLAY_NAME_LENGTH" autocomplete="name" />
         </FormField>
         <Alert v-if="nameSaved !== null" variant="success" class="name-saved">{{ nameSaved }}</Alert>
-        <BaseButton type="submit" class="save-name" :pending="savingName">Save display name</BaseButton>
+        <BaseButton type="submit" class="save-name" :pending="savingName">
+          {{ savingName ? 'Saving...' : 'Save display name' }}
+        </BaseButton>
       </form>
     </section>
 
@@ -150,7 +153,9 @@ function messageOf(reason: unknown): string {
           <PasswordInput v-model="confirmPassword" name="confirmPassword" autocomplete="new-password" />
         </FormField>
         <Alert v-if="passwordSaved !== null" variant="success" class="password-saved">{{ passwordSaved }}</Alert>
-        <BaseButton type="submit" class="save-password" :pending="savingPassword">Change password</BaseButton>
+        <BaseButton type="submit" class="save-password" :pending="savingPassword">
+          {{ savingPassword ? 'Saving...' : 'Change password' }}
+        </BaseButton>
       </form>
     </section>
   </section>

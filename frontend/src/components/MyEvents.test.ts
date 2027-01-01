@@ -344,7 +344,156 @@ describe('MyEvents', () => {
     expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
   })
 
-  it('shows the availability fallback when the list cannot be loaded', async () => {
+  it('reports an accepted publish inside the row of that one event', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: [
+        { status: 200, body: [draft, finished] },
+        { status: 200, body: [{ ...published, id: 5 }, finished] },
+      ],
+      [`POST ${PUBLISH_PATH}`]: { status: 200, body: { ...published, id: 5 } },
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.publish').trigger('click')
+    await flushPromises()
+
+    const rows = wrapper.findAll('.data-table-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.get('.action-message').text()).toBe('Event published')
+    expect(rows[1]?.find('.action-message').exists()).toBe(false)
+    expect(wrapper.find('.action-error').exists()).toBe(false)
+  })
+
+  it('names the waiting publish on its button while the answer is outstanding', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft] } })
+
+    let settlePublish!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settlePublish = resolve
+    })
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'POST') {
+        return outstanding
+      }
+      return asResponse(200, [draft])
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.publish').trigger('click')
+    await flushPromises()
+
+    const publish = wrapper.get('button.publish')
+    expect(publish.text()).toBe('Publishing...')
+    expect(publish.attributes('aria-busy')).toBe('true')
+    expect(publish.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.action-message').exists()).toBe(false)
+
+    settlePublish(asResponse(200, { ...published, id: 5 }))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.get('button.publish').text()).toBe('Publish')
+  })
+
+  it('names the waiting delete on its button while the answer is outstanding', async () => {
+    signInAsOrganizer()
+    mockEndpoints({ [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft] } })
+
+    let settleDelete!: (response: Response) => void
+    const outstanding = new Promise<Response>((resolve) => {
+      settleDelete = resolve
+    })
+    let listCalls = 0
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'DELETE') {
+        return outstanding
+      }
+      listCalls += 1
+      return asResponse(200, listCalls === 1 ? [draft] : [])
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    await wrapper.get('button.delete').trigger('click')
+    await flushPromises()
+
+    const deleteButton = wrapper.get('button.delete')
+    expect(deleteButton.text()).toBe('Deleting...')
+    expect(deleteButton.attributes('aria-busy')).toBe('true')
+
+    settleDelete(asResponse(204))
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.get('.empty').text()).toBe('You have no events yet.')
+    expect(wrapper.get('.action-message').text()).toBe('Event deleted')
+  })
+
+  it('renders a notice handed in by the parent inside the row of its event', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft, published] },
+    })
+
+    const wrapper = mountEvents({
+      notice: { eventId: published.id, text: 'Event cancelled', tone: 'success' },
+    })
+    await flushPromises()
+
+    const rows = wrapper.findAll('.data-table-row')
+    expect(rows[1]?.get('.action-message').text()).toBe('Event cancelled')
+    expect(rows[0]?.find('.action-message').exists()).toBe(false)
+  })
+
+  it('reports a notice about an event the list no longer holds above the table', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: { status: 200, body: [draft] },
+    })
+
+    const wrapper = mountEvents({
+      notice: { eventId: published.id, text: 'Event cancelled', tone: 'success' },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.action-message').text()).toBe('Event cancelled')
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
+  })
+
+  it('shows the availability fallback with a retry that reloads the list', async () => {
+    signInAsOrganizer()
+    mockEndpoints({
+      [`GET ${MY_EVENTS_PATH}`]: [
+        { status: 503, body: { title: 'Service Unavailable', detail: 'no body' } },
+        { status: 200, body: [draft] },
+      ],
+    })
+
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe('Events are temporarily unavailable')
+    expect(wrapper.find('.data-table-row').exists()).toBe(false)
+    expect(wrapper.find('.empty').exists()).toBe(false)
+
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+    expect(wrapper.findAll('.data-table-row')).toHaveLength(1)
+    expect(requestedCalls().filter((call) => call === `GET ${MY_EVENTS_PATH}`)).toHaveLength(2)
+  })
+
+  it('still offers Try again when the retry runs into the same failure', async () => {
     signInAsOrganizer()
     mockEndpoints({
       [`GET ${MY_EVENTS_PATH}`]: { status: 503, body: { title: 'Service Unavailable', detail: 'no body' } },
@@ -353,9 +502,12 @@ describe('MyEvents', () => {
     const wrapper = mountEvents()
     await flushPromises()
 
-    expect(wrapper.get('.load-error').text()).toBe('Events are temporarily unavailable')
-    expect(wrapper.find('.data-table-row').exists()).toBe(false)
-    expect(wrapper.find('.empty').exists()).toBe(false)
+    await wrapper.get('.retry-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.load-error-message').text()).toBe('Events are temporarily unavailable')
+    expect(wrapper.get('.retry-button').text()).toBe('Try again')
+    expect(requestedCalls().filter((call) => call === `GET ${MY_EVENTS_PATH}`)).toHaveLength(2)
   })
 
   it('renders the no-access message instead of the list when the API answers 403', async () => {
