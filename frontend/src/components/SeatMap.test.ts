@@ -1537,6 +1537,119 @@ describe('SeatMap', () => {
       expect(normalize(wrapper.get('.total').text())).toContain('50,00 z\u0142')
     })
 
+    /**
+     * N5: on a 2,000 seat plan, selecting or deselecting must touch the chosen seat only. A
+     * MutationObserver over the grid records every attribute, text and node change the update
+     * produces; none may escape the clicked seat's own subtree - a full-map re-render (Vue
+     * re-writing every seat's class/text/aria even with the same value, or re-creating nodes)
+     * would show up here as hundreds of records.
+     */
+    it('touches only the chosen seat of a 2,000 seat plan when selecting and deselecting (N5)', async () => {
+      await signInAtSeatMap()
+      mockEndpoints({ [`GET ${SEATS_PATH}`]: { status: 200, body: hugeSeatMap() } })
+
+      const wrapper = mountSeatMap()
+      await flushPromises()
+
+      const grid = wrapper.get('.seat-sectors').element
+      const seats = Array.from(grid.querySelectorAll<HTMLButtonElement>('.seat'))
+      expect(seats).toHaveLength(2000)
+      const free = seats.filter((seat) => !seat.disabled)
+      const first = free[0] as HTMLButtonElement
+      const other = free[1] as HTMLButtonElement
+      const soldSeat = seats.find((seat) => seat.disabled) as HTMLButtonElement
+
+      const captured: MutationRecord[] = []
+      const observer = new MutationObserver((records) => captured.push(...records))
+      observer.observe(grid, { attributes: true, childList: true, characterData: true, subtree: true })
+
+      /** Lets the queued MutationObserver callbacks run before the records are inspected. */
+      const drain = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+      /** The seat a record concerns: the target itself, or the seat owning its text node. */
+      const seatOf = (record: MutationRecord): Element | null => {
+        const element = record.target instanceof Element ? record.target : record.target.parentElement
+        return element?.closest('[data-seat-id]') ?? null
+      }
+      /** Records adding or removing whole seat nodes: a seat re-created anywhere in the plan. */
+      const seatNodeWrites = (records: MutationRecord[]) =>
+        records.filter((record) =>
+          [...record.addedNodes, ...record.removedNodes].some(
+            (node) => node instanceof Element && node.closest('[data-seat-id]') !== null,
+          ),
+        )
+      /** Everything about a seat the selection is allowed to express: node, class, aria, symbol. */
+      const stateOf = (seat: HTMLButtonElement) => ({
+        node: seat,
+        outerHTML: seat.outerHTML,
+        ariaPressed: seat.getAttribute('aria-pressed'),
+        symbol: seat.querySelector('.seat-symbol')?.textContent ?? '',
+      })
+      const assertUntouched = (before: Array<ReturnType<typeof stateOf>>, changed: HTMLButtonElement) => {
+        for (const entry of before) {
+          if (entry.node === changed) {
+            continue
+          }
+          expect(grid.contains(entry.node)).toBe(true)
+          expect(entry.node.outerHTML).toBe(entry.outerHTML)
+          expect(entry.node.getAttribute('aria-pressed')).toBe(entry.ariaPressed)
+        }
+      }
+
+      // Select the first free seat: it turns selected, nothing else in the plan moves.
+      const beforeFirst = seats.map(stateOf)
+      first.click()
+      await flushPromises()
+      await drain()
+      expect(first.getAttribute('aria-pressed')).toBe('true')
+      expect(first.classList.contains('seat--selected')).toBe(true)
+      expect(captured.length).toBeGreaterThan(0)
+      expect(seatNodeWrites(captured)).toEqual([])
+      expect(new Set(captured.map(seatOf))).toEqual(new Set([first]))
+      assertUntouched(beforeFirst, first)
+
+      // Select a second seat: the first one stays exactly as it was, unselected seats keep
+      // their previous state - the sold seat included - and no seat outside the clicked one moves.
+      captured.length = 0
+      const beforeOther = seats.map(stateOf)
+      const firstState = beforeOther[seats.indexOf(first)] as ReturnType<typeof stateOf>
+      const soldState = beforeOther[seats.indexOf(soldSeat)] as ReturnType<typeof stateOf>
+      other.click()
+      await flushPromises()
+      await drain()
+      expect(other.getAttribute('aria-pressed')).toBe('true')
+      expect(other.classList.contains('seat--selected')).toBe(true)
+      expect(other.querySelector('.seat-symbol')?.textContent).toBe('\u2713')
+      expect(seatNodeWrites(captured)).toEqual([])
+      expect(new Set(captured.map(seatOf))).toEqual(new Set([other]))
+      assertUntouched(beforeOther, other)
+      const firstNow = stateOf(first)
+      expect(firstNow.outerHTML).toBe(firstState.outerHTML)
+      expect(firstNow.ariaPressed).toBe('true')
+
+      // Deselect it again: only that seat's own subtree is written, everything else (including
+      // the still-selected first seat and the never-selected sold seat) keeps its previous state.
+      captured.length = 0
+      const beforeRelease = seats.map(stateOf)
+      other.click()
+      await flushPromises()
+      await drain()
+      expect(other.getAttribute('aria-pressed')).toBe('false')
+      expect(other.classList.contains('seat--selected')).toBe(false)
+      expect(other.querySelector('.seat-symbol')?.textContent).toBe('\u25CB')
+      expect(seatNodeWrites(captured)).toEqual([])
+      expect(new Set(captured.map(seatOf))).toEqual(new Set([other]))
+      assertUntouched(beforeRelease, other)
+      expect(stateOf(first).outerHTML).toBe(firstState.outerHTML)
+      expect(stateOf(soldSeat)).toEqual({
+        node: soldState.node,
+        outerHTML: soldState.outerHTML,
+        ariaPressed: 'false',
+        symbol: '\u25CF',
+      })
+
+      observer.disconnect()
+    })
+
     it('frames the seats lost to a 409 in a danger alert beside the refreshed map', async () => {
       await signInAtSeatMap()
       mockEndpoints({
@@ -1626,6 +1739,24 @@ describe('SeatMap', () => {
       expect(source).toMatch(/\.seat--sold[\s\S]{0,240}border-radius:\s*var\(--radius-full\)/u)
       expect(source).toMatch(/\.seat--selected[\s\S]{0,160}border-radius:\s*var\(--radius-full\)/u)
       expect(source).toMatch(/\.seat--held[\s\S]{0,240}border-style:\s*dashed/u)
+    })
+
+    it('contains the rendering of every sector group so a 2,000 seat plan stays fluid (N5)', () => {
+      const source = seatMapSources['./SeatMap.vue'] ?? ''
+      expect(source).not.toBe('')
+
+      // Off-screen sectors skip rendering work; the `auto` keyword feeds back the sector's last
+      // real height, the plain 40rem is the fallback for engines without it (scrollbar steady).
+      const sectorStyle = source.match(/\.sector \{[\s\S]*?\n\}/u)?.[0] ?? ''
+      expect(sectorStyle).not.toBe('')
+      expect(sectorStyle).toMatch(/content-visibility:\s*auto/u)
+      expect(sectorStyle).toMatch(/contain-intrinsic-size:\s*auto\s+40rem/u)
+      expect(sectorStyle).toMatch(/contain-intrinsic-size:\s*40rem/u)
+      // Containment must not rest on `size`/`strict`: the sticky row labels live inside the sector.
+      expect(sectorStyle).not.toMatch(/contain:\s*(?:strict|size)/u)
+
+      // The containment sits beside the untouched 24 px target and symbol/shape encoding (6.4/6.2).
+      expect(source).toMatch(/--seat-size:\s*24px/u)
     })
 
     it('pops a seat once when it is chosen, in a token beat that reduced motion switches off (#313)', async () => {

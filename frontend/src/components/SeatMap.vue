@@ -11,7 +11,9 @@
  * mouseover/mouseleave, focusin/focusout) and every seat button is wrapped in a `v-memo` keyed on the
  * seat object, its selection, its disabled state and whether it holds the roving focus: on a 2,000
  * seat plan choosing a seat re-renders that seat only, and no seat owns a watcher or a listener of its
- * own (6.1). Free seats toggle the selection, held and sold seats are rendered disabled (6.3); a 409
+ * own (6.1). Event targets are resolved through an id index instead of a list walk, and each sector
+ * group carries `content-visibility: auto` so off-screen sectors skip rendering work entirely (N5).
+ * Free seats toggle the selection, held and sold seats are rendered disabled (6.3); a 409
  * from the booking shows the server message plus the conflicting seats inside a danger {@link Alert}
  * next to the refreshed map and reloads it (3.3/6.4).
  *
@@ -81,6 +83,7 @@ const eventId = Number(route.params.eventId)
 const {
   sectors,
   seats,
+  seatsById,
   loading,
   refreshing,
   loadError,
@@ -383,7 +386,9 @@ function onSeatClick(seat: Seat): void {
 
 /**
  * The seat an event came from, read from the closest `[data-seat-id]` ancestor so one delegated
- * handler serves every seat of the plan - the inner symbol span included (6.1).
+ * handler serves every seat of the plan - the inner symbol span included (6.1). The seat is looked
+ * up in the id index instead of walking the seat list, so even the per-mousemove hover of a
+ * 2,000 seat plan stays O(1) (N5).
  */
 function seatFromEvent(event: DomEvent): Seat | null {
   const source = event.target instanceof Element ? event.target : null
@@ -391,8 +396,7 @@ function seatFromEvent(event: DomEvent): Seat | null {
   if (rawSeatId === null || rawSeatId === undefined) {
     return null
   }
-  const seatId = Number(rawSeatId)
-  return seats.value.find((seat) => seat.id === seatId) ?? null
+  return seatsById.value.get(Number(rawSeatId)) ?? null
 }
 
 /** The one click handler of the plan: it toggles whichever seat the click landed on. */
@@ -807,7 +811,18 @@ async function onReserve(): Promise<void> {
   text-transform: uppercase;
 }
 
+/*
+ * Rendering containment for the sector groups (N5): a sector far off-screen is skipped - its
+ * layout, paint and style work is contained while it is out of view and its last real height
+ * (`auto`, with 40rem as the pre-support fallback) keeps the scrollbar steady - so scrolling and
+ * selecting on a 2,000 seat plan never touches the painted parts of the page. Only the browser's
+ * render step is skipped: the DOM and the seat buttons are untouched, the 24x24 px targets (6.4)
+ * and the shape/symbol status encoding (6.2) are exactly as before.
+ */
 .sector {
+  contain-intrinsic-size: 40rem;
+  contain-intrinsic-size: auto 40rem;
+  content-visibility: auto;
   margin-bottom: var(--space-l);
 }
 
