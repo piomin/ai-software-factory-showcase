@@ -27,6 +27,9 @@ class TicketReleaseEndpointTest {
     @MockitoBean
     private EventRepository eventRepository;
 
+    @MockitoBean
+    private SeatRepository seatRepository;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -46,7 +49,7 @@ class TicketReleaseEndpointTest {
                     "tickets": 2
                 }
                 """;
-        mockMvc.perform(post("/api/events/1/ticket-release")
+        mockMvc.perform(post("/internal/events/1/ticket-release")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isNoContent());
@@ -63,7 +66,7 @@ class TicketReleaseEndpointTest {
                     "tickets": 2
                 }
                 """;
-        mockMvc.perform(post("/api/events/999/ticket-release")
+        mockMvc.perform(post("/internal/events/999/ticket-release")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isNotFound())
@@ -80,7 +83,7 @@ class TicketReleaseEndpointTest {
                     "tickets": 0
                 }
                 """;
-        mockMvc.perform(post("/api/events/1/ticket-release")
+        mockMvc.perform(post("/internal/events/1/ticket-release")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest());
@@ -93,7 +96,7 @@ class TicketReleaseEndpointTest {
                     "tickets": -3
                 }
                 """;
-        mockMvc.perform(post("/api/events/1/ticket-release")
+        mockMvc.perform(post("/internal/events/1/ticket-release")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest());

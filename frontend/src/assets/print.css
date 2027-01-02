@@ -1,0 +1,46 @@
+/*
+ * Print layout for the My Tickets screen (req 4.3 of #214, redesigned by 8.4 of #260): one ticket
+ * per page and nothing but the tickets on paper - the app header with its navigation, the footer,
+ * the skip link, the print control and the back link are all removed. Paper is pure white with
+ * black ink: `--color-background` (the paper's ink colour on screen) is forced to black and
+ * `--color-paper` to white, and shadows are already off in `TicketStub`, so a plain mono laser
+ * printer reproduces every word, the stamp and the QR without colour or grey washes.
+ * Imported by MyTicketsView so it only ever applies while a ticket screen is in play; kept global
+ * (not scoped) because it has to reach the header rendered outside this view.
+ */
+@media print {
+  :root {
+    --color-background: #000000;
+    --color-paper: #ffffff;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #000000;
+  }
+
+  .app-header,
+  .app-footer,
+  .primary-nav,
+  .account,
+  .skip-link,
+  .print-button,
+  .back-link {
+    display: none;
+  }
+
+  .ticket-stub {
+    border: 1px solid #000000;
+  }
+
+  .ticket-card {
+    break-after: page;
+    break-inside: avoid;
+    page-break-after: always;
+  }
+
+  .ticket-card:last-of-type {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

@@ -2,7 +2,9 @@ package com.example.tickets.event;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "events")
@@ -14,6 +16,12 @@ public class Event {
 
     private String name;
     private String venue;
+
+    /**
+     * Legacy day of the event. Kept in sync with {@link #startsAt} (same day) so
+     * existing code paths and the seeded data keep working while organizers move
+     * to the full date-time.
+     */
     private LocalDate date;
 
     @Version
@@ -21,8 +29,34 @@ public class Event {
 
     private int availableTickets;
 
+    /**
+     * Tickets sold so far. Together with {@link #availableTickets} it forms the event capacity
+     * (issue #158); both columns are moved together by the atomic reservation / release updates so
+     * the sum never drifts.
+     */
+    private int soldTickets;
+
     @Column(precision = 10, scale = 2)
     private BigDecimal price;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private EventStatus status = EventStatus.DRAFT;
+
+    private LocalDateTime startsAt;
+
+    private Long ownerId;
+
+    @Column(length = 120)
+    private String city = "";
+
+    @Column(length = 4000)
+    private String description = "";
+
+    @Column(length = 500)
+    private String cancelReason;
+
+    private boolean cancellationPending;
 
     public Event() {
     }
@@ -70,6 +104,79 @@ public class Event {
 
     public void setDate(LocalDate date) {
         this.date = date;
+        if (startsAt != null && date != null) {
+            this.startsAt = date.atTime(startsAt.toLocalTime());
+        }
+    }
+
+    public EventStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(EventStatus status) {
+        this.status = status;
+    }
+
+    /**
+     * Status as the public side reports it: a {@link EventStatus#PUBLISHED} event whose start has
+     * already passed is finished, even though no job ever wrote the change (finished-on-read).
+     */
+    EventStatus reportedStatus(Clock clock) {
+        if (status == EventStatus.PUBLISHED && startsAt != null && startsAt.isBefore(LocalDateTime.now(clock))) {
+            return EventStatus.FINISHED;
+        }
+        return status;
+    }
+
+    public LocalDateTime getStartsAt() {
+        return startsAt;
+    }
+
+    public void setStartsAt(LocalDateTime startsAt) {
+        this.startsAt = startsAt;
+        if (startsAt != null) {
+            this.date = startsAt.toLocalDate();
+        }
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public void setCity(String city) {
+        this.city = city;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getCancelReason() {
+        return cancelReason;
+    }
+
+    public void setCancelReason(String cancelReason) {
+        this.cancelReason = cancelReason;
+    }
+
+    public boolean isCancellationPending() {
+        return cancellationPending;
+    }
+
+    public void setCancellationPending(boolean cancellationPending) {
+        this.cancellationPending = cancellationPending;
     }
 
     public int getVersion() {
@@ -86,6 +193,14 @@ public class Event {
 
     public void setAvailableTickets(int availableTickets) {
         this.availableTickets = availableTickets;
+    }
+
+    public int getSoldTickets() {
+        return soldTickets;
+    }
+
+    public void setSoldTickets(int soldTickets) {
+        this.soldTickets = soldTickets;
     }
 
     public BigDecimal getPrice() {
@@ -105,7 +220,15 @@ public class Event {
                 ", date=" + date +
                 ", version=" + version +
                 ", availableTickets=" + availableTickets +
+                ", soldTickets=" + soldTickets +
                 ", price=" + price +
+                ", status=" + status +
+                ", startsAt=" + startsAt +
+                ", ownerId=" + ownerId +
+                ", city='" + city + '\'' +
+                ", description='" + description + '\'' +
+                ", cancelReason='" + cancelReason + '\'' +
+                ", cancellationPending=" + cancellationPending +
                 '}';
     }
 }

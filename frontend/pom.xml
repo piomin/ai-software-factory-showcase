@@ -17,7 +17,8 @@
     <properties>
         <frontend.build.dir>dist</frontend.build.dir>
         <frontend.node.version>v22.23.2</frontend.node.version>
-        <frontend.npm.version>11.2.0</frontend.npm.version>
+        <!-- pinned to the npm shipped with the build image's Node v22.23.2 -->
+        <frontend.npm.version>10.9.8</frontend.npm.version>
     </properties>
 
     <build>
@@ -52,6 +53,16 @@
                         </goals>
                         <configuration>
                             <arguments>run build</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- N5 of #260: fail the build when the eager (first-page) chunks exceed the gzip budget. -->
+                        <id>npm run check-bundle-size</id>
+                        <goals>
+                            <goal>npm</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>run check-bundle-size</arguments>
                         </configuration>
                     </execution>
                     <execution>

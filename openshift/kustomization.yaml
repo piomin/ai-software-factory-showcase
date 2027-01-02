@@ -1,0 +1,45 @@
+# OpenShift overlay, used by the "openshift" profile in skaffold.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: apps
+resources:
+  - ../k8s
+  - route.yaml
+patches:
+  # build.sh creates the target namespace, so the "tickets" one is not needed.
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tickets
+  # The real account-jwt Secret is created by build.sh; never overwrite it with the placeholder.
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: account-jwt
+        namespace: tickets
+  # Non-root nginx cannot bind port 80.
+  - target: {kind: Deployment, name: frontend}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/ports/0/containerPort
+        value: 8080
+  - target: {kind: Service, name: frontend}
+    patch: |
+      - op: replace
+        path: /spec/ports/0/targetPort
+        value: 8080
+  # Spring Boot starts slowly with a 500m CPU limit; keep the liveness probe off until it is up.
+  - target: {kind: Deployment, name: (event|booking|account)-service|gateway}
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/startupProbe
+        value:
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          periodSeconds: 5
+          failureThreshold: 60

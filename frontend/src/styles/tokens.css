@@ -1,0 +1,115 @@
+/*
+ * Design tokens for the "Doors open" redesign (issue #262, req 1.1 of #260).
+ * Every color, spacing, radius, shadow and motion value the app uses is defined once here as a
+ * CSS custom property; components must reference these tokens instead of hard-coding values.
+ * Fonts are self-hosted via fontsource imports in main.ts (N6/N7) - nothing loads from an
+ * external CDN. No CSS framework is used.
+ */
+:root {
+  /* Colors */
+  --color-background: #0B1416;
+  --color-surface: #132124;
+  --color-surface-raised: #1B2D31;
+  --color-border-control: #6B888C;
+  --color-text: #F3EFE4;
+  --color-text-muted: #A3B3B3;
+  --color-paper: #F3EFE4;
+  --color-accent: #FFB238;
+  --color-success: #5FD39A;
+  --color-danger: #FF8A80;
+
+  /* Typography (variable fonts bundled by @fontsource-variable in main.ts) */
+  --font-heading: 'Bricolage Grotesque Variable', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-body: 'Instrument Sans Variable', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+
+  /* Spacing scale (4px base) */
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-s: 0.75rem;
+  --space-m: 1rem;
+  --space-l: 1.5rem;
+  --space-xl: 2rem;
+  --space-2xl: 3rem;
+  --space-3xl: 4rem;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-full: 9999px;
+
+  /* Shadows (dark-theme alpha, no pure black) */
+  --shadow-sm: 0 1px 2px rgba(4, 10, 11, 0.5);
+  --shadow-md: 0 4px 10px rgba(4, 10, 11, 0.55);
+  --shadow-lg: 0 10px 28px rgba(4, 10, 11, 0.6);
+
+  /* Motion - interactions never exceed 300ms (12.1); the payment success takes 1.5s */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-interaction: 300ms;
+  --motion-payment-success: 1.5s;
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --easing-entrance: cubic-bezier(0, 0, 0, 1);
+  --easing-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  color-scheme: dark;
+}
+
+/*
+ * Reduced motion (12.3 of #260) - the single place the app answers a "reduce motion" request.
+ * One global rule turns every animation and every transition, in the kit and in every screen, into
+ * an immediate change: the element is drawn in the state it was animating towards and nothing
+ * happens in between. `!important` is what makes it a floor no component can opt out of; a component
+ * that animates a *state* (the PAID stamp, the skeleton pulse, the spinner) still repeats the
+ * fallback next to its own keyframes, because there the finished state is the point.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * The same blanket switch as an attribute, so the instant-change path can be turned on explicitly -
+ * from a test (see `styles/reducedMotion.ts`) or later from a user control - on a platform whose
+ * media query cannot be reached. Same declarations, same floor.
+ */
+[data-motion='reduced'],
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* Dark base: the app is dark end to end; headings/event names use Bricolage Grotesque. */
+body {
+  margin: 0;
+  background-color: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-heading);
+}
+
+/* Tabular figures for prices, counters and countdowns so digits never shift width. */
+.tabular-figures {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}

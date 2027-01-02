@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +61,125 @@ class BookingRepositoryTest {
             assertThat(loaded.getCreatedAt()).isEqualTo(createdAt);
             assertThat(loaded.getExpiresAt()).isEqualTo(expiresAt);
         }
+    }
+
+    @Test
+    void findByEventId_returnsEveryStatusOfThatEventOnly() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 1, 1, 10, 0);
+        for (Booking.Status status : Booking.Status.values()) {
+            bookingRepository.save(new Booking(null, 700L, "Customer", 2, status,
+                    new BigDecimal("20.00"), createdAt, createdAt.plusMinutes(15)));
+        }
+        bookingRepository.save(new Booking(null, 701L, "Other Event", 1, Booking.Status.CONFIRMED,
+                new BigDecimal("10.00"), createdAt, createdAt.plusMinutes(15)));
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Booking> found = bookingRepository.findByEventId(700L);
+
+        assertThat(found).hasSize(4);
+        assertThat(found).allSatisfy(booking -> assertThat(booking.getEventId()).isEqualTo(700L));
+        assertThat(found).extracting(Booking::getStatus)
+                .containsExactlyInAnyOrder(Booking.Status.values());
+    }
+
+    /**
+     * Negative case: an event without any booking yields an empty list rather than all bookings.
+     */
+    @Test
+    void findByEventId_unknownEvent_returnsEmptyList() {
+        bookingRepository.save(new Booking(null, 702L, "Customer", 2, Booking.Status.PENDING_PAYMENT,
+                new BigDecimal("20.00"), LocalDateTime.of(2026, 1, 1, 10, 0),
+                LocalDateTime.of(2026, 1, 1, 10, 15)));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(bookingRepository.findByEventId(799L)).isEmpty();
+    }
+
+    /**
+     * Ownership finder (req 4.2): only the customer's own rows, newest first; rows owned by
+     * another customer and legacy rows with a NULL owner are never returned.
+     */
+    @Test
+    void findByCustomerIdOrderByCreatedAtDesc_returnsOwnersRowsNewestFirstExcludingNullOwner() {
+        bookingRepository.save(ownedBooking(750L, "Mine old", LocalDateTime.of(2026, 1, 1, 9, 0)));
+        bookingRepository.save(ownedBooking(750L, "Mine new", LocalDateTime.of(2026, 1, 3, 9, 0)));
+        bookingRepository.save(ownedBooking(751L, "Theirs", LocalDateTime.of(2026, 1, 2, 9, 0)));
+        jdbcTemplate.update(
+                "INSERT INTO bookings (event_id, customer_name, tickets, status, created_at) "
+                        + "VALUES (?,?,?,?,?)",
+                703L, "Legacy User", 1, "CONFIRMED", "2026-01-04 09:00:00");
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Booking> found = bookingRepository.findByCustomerIdOrderByCreatedAtDesc(750L);
+
+        assertThat(found).extracting(Booking::getCustomerName)
+                .containsExactly("Mine new", "Mine old");
+        assertThat(found).allSatisfy(booking ->
+                assertThat(booking.getCustomerId()).isEqualTo(750L));
+    }
+
+    /**
+     * Negative case: a customer without any booking gets an empty list, not the legacy
+     * owner-less rows.
+     */
+    @Test
+    void findByCustomerIdOrderByCreatedAtDesc_customerWithoutBookings_returnsEmptyList() {
+        jdbcTemplate.update(
+                "INSERT INTO bookings (event_id, customer_name, tickets, status, created_at) "
+                        + "VALUES (?,?,?,?,?)",
+                704L, "Legacy User", 1, "CONFIRMED", "2026-01-01 09:00:00");
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(bookingRepository.findByCustomerIdOrderByCreatedAtDesc(799L)).isEmpty();
+    }
+
+    private Booking ownedBooking(long customerId, String name, LocalDateTime createdAt) {
+        Booking booking = new Booking(null, 705L, name, 1, Booking.Status.CONFIRMED,
+                new BigDecimal("10.00"), createdAt, null);
+        booking.setCustomerId(customerId);
+        return booking;
+    }
+
+    /**
+     * The locked query selects exactly the rows of {@code findByEventId}; the lock itself cannot be
+     * observed from a single session, so this only pins the selected rows and the other event's
+     * exclusion (see BookingService.cancelForEventSweep, which locks one booking at a time).
+     */
+    @Test
+    void findByEventIdForUpdate_selectsTheSameRowsAsFindByEventId() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 1, 1, 10, 0);
+        for (Booking.Status status : Booking.Status.values()) {
+            bookingRepository.save(new Booking(null, 710L, "Customer", 2, status,
+                    new BigDecimal("20.00"), createdAt, createdAt.plusMinutes(15)));
+        }
+        bookingRepository.save(new Booking(null, 711L, "Other Event", 1, Booking.Status.PENDING_PAYMENT,
+                new BigDecimal("10.00"), createdAt, createdAt.plusMinutes(15)));
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Booking> locked = bookingRepository.findByEventIdForUpdate(710L);
+
+        assertThat(locked).extracting(Booking::getId)
+                .containsExactlyInAnyOrderElementsOf(
+                        bookingRepository.findByEventId(710L).stream().map(Booking::getId).toList());
+        assertThat(locked).allSatisfy(booking -> assertThat(booking.getEventId()).isEqualTo(710L));
+    }
+
+    @Test
+    void findStatusById_readsTheStoredStatusAndIgnoresUnknownIds() {
+        Booking saved = bookingRepository.save(new Booking(null, 720L, "Customer", 2,
+                Booking.Status.PENDING_PAYMENT, new BigDecimal("20.00"),
+                LocalDateTime.of(2026, 1, 1, 10, 0), LocalDateTime.of(2026, 1, 1, 10, 15)));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(bookingRepository.findStatusById(saved.getId()))
+                .contains(Booking.Status.PENDING_PAYMENT);
+        assertThat(bookingRepository.findStatusById(999_999L)).isEmpty();
     }
 
     @Test
