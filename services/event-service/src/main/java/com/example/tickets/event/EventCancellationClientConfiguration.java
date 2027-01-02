@@ -7,12 +7,12 @@ import org.springframework.context.annotation.Configuration;
 /**
  * Wires {@link EventCancellationClient} to the base URL booking-service is reachable at, the same way
  * booking-service points its own client at this service. In the cluster that is the
- * {@code booking-service} Service; locally every service listens on 8080.
+ * {@code booking-service} Service; locally booking-service listens on 8082.
  */
 @Configuration
 class EventCancellationClientConfiguration {
 
-    @Value("${booking-service.url:http://localhost:8080}")
+    @Value("${booking-service.url:http://localhost:8082}")
     private String baseUrl;
 
     @Bean

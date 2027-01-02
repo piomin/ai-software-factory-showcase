@@ -14,18 +14,18 @@ spring:
             # #248: the check-in door endpoint lives in booking-service although its path is under
             # /api/events - this more specific route must be listed BEFORE the event-service one.
             - id: booking-service-check-in
-              uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
+              uri: ${BOOKING_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/events/*/check-in
             # #251: the organizer ticket list/counters live in booking-service too (it owns the
             # tickets) - same exception as check-in: this specific path is listed BEFORE the
             # event-service route, everything else under /api/events/** keeps going there.
             - id: booking-service-tickets
-              uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
+              uri: ${BOOKING_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/events/*/tickets
             - id: event-service
-              uri: ${EVENT_SERVICE_URL:http://event-service:8080}
+              uri: ${EVENT_SERVICE_URL:http://localhost:8081}
               predicates:
                 # Public and organizer event paths only; since issue #239 the inter-service calls
                 # (reservations, ticket-release, seat hold/sell/release) live under
@@ -33,11 +33,11 @@ spring:
                 # can never reach them.
                 - Path=/api/events,/api/events/**
             - id: booking-service
-              uri: ${BOOKING_SERVICE_URL:http://booking-service:8080}
+              uri: ${BOOKING_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/bookings,/api/bookings/**
             - id: account-service
-              uri: ${ACCOUNT_SERVICE_URL:http://account-service:8080}
+              uri: ${ACCOUNT_SERVICE_URL:http://localhost:8083}
               predicates:
                 # /api/auth/** is the auth contract of issue #103, /api/accounts/** is what the
                 # merged account-service still serves today; no /internal/** route is declared
